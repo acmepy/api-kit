@@ -874,6 +874,7 @@ function responsesFor(route) {
     401: { description: "Authentication required" },
     403: { description: "Forbidden" },
   } : {};
+  if (route.responses) return { ...route.responses, ...authResponses };
 
   if (["export", "importTemplate"].includes(route.serviceMethod)) return {
     200: { description: "Archivo exportado", headers: { "Content-Disposition": { schema: { type: "string" } } }, content: {
@@ -943,6 +944,7 @@ function responsesFor(route) {
 }
 
 function requestBodyFor(route, mod) {
+  if (route.requestBody) return route.requestBody;
   if (route.serviceMethod === "import") return { required: true, content: {
     "application/json": { schema: { oneOf: [
       { type: "array", items: { type: "object" } },
@@ -1285,8 +1287,14 @@ function normalizeSchemaDocumentConfig(schema) {
 
 function buildSchemaDocument({ routes, modules, session } = {}) {
   const services = new Map();
+  const updates = new Map();
 
   for (const route of routesForSession(routes.getAll(), session)) {
+    if (route.updateMount) {
+      const { mountPath, android } = route.updateMount;
+      if (!updates.has(mountPath)) updates.set(mountPath, { mountPath, ...(android && { platform: "android" }), operations: {} });
+      updates.get(mountPath).operations[route.serviceMethod] = { method: route.method.toUpperCase(), path: route.openApiPath };
+    }
     const module = modules.get(route.module);
     if (!module) continue;
 
@@ -1325,7 +1333,7 @@ function buildSchemaDocument({ routes, modules, session } = {}) {
       }
     }
   }
-  return { schema: "1.0.0", services: [...services.values()] };
+  return { schema: "1.0.0", services: [...services.values()], ...(updates.size && { updates: [...updates.values()] }) };
 }
 
 class RouteRegistry {
@@ -3468,6 +3476,7 @@ async function uploadUpdate(req, res, mount) {
   const apk = form.get("apk");
   const json = form.get("json");
   if ([...form.keys()].length !== 2 || !apk || !json || typeof apk === "string" || typeof json === "string") return fail(400, "Se requiere un APK y un JSON, en los campos apk y json");
+  if (mount.android && (apk.name !== mount.android.apk || json.name !== mount.android.metadata)) return fail(400, `Se requieren los archivos ${mount.android.apk} y ${mount.android.metadata}`);
   for (const [file, extension] of [[apk, ".apk"], [json, ".json"]]) {
     if (!file.size || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(file.name) || path.extname(file.name).toLowerCase() !== extension) return fail(400, "Nombre o extensión de archivo inválido");
   }
@@ -3531,13 +3540,31 @@ function normalizeUpdateMounts(updates, baseDir) {
     if (paths.has(mountPath)) throw new ConfigError(`Montaje de updates repetido: ${mountPath}`);
     if (mount.index !== undefined && typeof mount.index !== "boolean") throw new ConfigError("updates.index debe ser booleano");
     if (mount.upload !== undefined && typeof mount.upload !== "boolean") throw new ConfigError("updates.upload debe ser booleano");
+    const android = mount.android;
+    if (android !== undefined && (!android || typeof android !== "object" || Array.isArray(android)
+      || !["metadata", "apk"].every(key => typeof android[key] === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(android[key]))
+      || !android.metadata.endsWith(".json") || !android.apk.endsWith(".apk"))) throw new ConfigError("updates.android requiere nombres de archivo metadata (.json) y apk (.apk)");
     paths.add(mountPath);
-    return { mountPath, root: path.resolve(baseDir, mount.root), index: mount.index === true, upload: mount.upload === true };
+    return { mountPath, root: path.resolve(baseDir, mount.root), index: mount.index === true, upload: mount.upload === true, ...(android && { android: { ...android } }) };
   }).sort((a, b) => b.mountPath.length - a.mountPath.length);
 }
 
-function installUpdateRoutes(router, mounts, authorize) {
+function installUpdateRoutes(router, mounts, authorize, routeRegistry, strategies) {
   for (const mount of mounts) {
+    const register = (operation, method, file, responses, requestBody) => routeRegistry.register({
+      module: "updates", operationId: `updates.${mount.mountPath}.${operation}`, serviceMethod: operation,
+      method, expressPath: `${mount.mountPath === "/" ? "" : mount.mountPath}/${file}`,
+      openApiPath: `${mount.mountPath === "/" ? "" : mount.mountPath}/${file}`,
+      auth: { required: true, strategies }, permissions: [], summary: operation,
+      responses, requestBody, updateMount: { mountPath: mount.mountPath, ...(mount.android && { android: mount.android }) },
+    });
+    if (mount.android) {
+      register("metadata", "get", mount.android.metadata, { 200: { description: "Metadata Android", content: { "application/json": { schema: { type: "object", properties: { elements: { type: "array", items: { type: "object", properties: { versionCode: { type: "integer" } } } } } } } } } });
+      register("download", "get", mount.android.apk, { 200: { description: "APK Android", content: { "application/vnd.android.package-archive": { schema: { type: "string", format: "binary" } } } }, 206: { description: "Descarga parcial" } });
+    } else register("download", "get", "{filename}", { 200: { description: "Archivo de actualización", content: { "application/octet-stream": { schema: { type: "string", format: "binary" } } } } });
+    if (mount.upload) register("upload", "post", "upload", { 200: { description: "Archivos publicados" }, 400: { description: "Archivos o metadata inválidos" }, 413: { description: "Más de 100 MiB" }, 415: { description: "Se requiere multipart/form-data" } }, {
+      required: true, content: { "multipart/form-data": { schema: { type: "object", required: ["apk", "json"], properties: { apk: { type: "string", format: "binary" }, json: { type: "string", format: "binary" } } } } },
+    });
     const files = express.static(mount.root, { index: false, redirect: false, dotfiles: "ignore", fallthrough: false });
     router.use(mount.mountPath, authorize({ auth: { required: true } }), async (req, res, next) => {
       if (["GET", "HEAD"].includes(req.method)) {
@@ -3743,7 +3770,7 @@ async function createApi(conf = {}) {
   installSchemaDocumentRoute({ mainRouter, routeRegistry, modules, config, schema: config.schema, authorize });
   installOpenApiRoute({ mainRouter, routeRegistry, modules, packageInfo, config, openapi, authorize });
   installPostmanRoute({ mainRouter, routeRegistry, modules, packageInfo, config, postman, authorize });
-  installUpdateRoutes(mainRouter, config.updates, authorize);
+  installUpdateRoutes(mainRouter, config.updates, authorize, routeRegistry, authContext?.strategies);
   installStaticFiles(mainRouter, config);
 
   const app = conf.app || express();
@@ -4190,7 +4217,7 @@ function viewerBrowser() {
   entries();
 }
 
-const version = "1.6.8";
+const version = "1.6.9";
 
 /** Standalone Express router: the host chooses its mount point and authorization. */
 function createLogViewer(options = {}) {

@@ -7,8 +7,14 @@ export function normalizeSchemaDocumentConfig(schema) {
 
 export function buildSchemaDocument({ routes, modules, session } = {}) {
   const services = new Map();
+  const updates = new Map();
 
   for (const route of routesForSession(routes.getAll(), session)) {
+    if (route.updateMount) {
+      const { mountPath, android } = route.updateMount;
+      if (!updates.has(mountPath)) updates.set(mountPath, { mountPath, ...(android && { platform: "android" }), operations: {} });
+      updates.get(mountPath).operations[route.serviceMethod] = { method: route.method.toUpperCase(), path: route.openApiPath };
+    }
     const module = modules.get(route.module);
     if (!module) continue;
 
@@ -47,5 +53,5 @@ export function buildSchemaDocument({ routes, modules, session } = {}) {
       }
     }
   }
-  return { schema: "1.0.0", services: [...services.values()] };
+  return { schema: "1.0.0", services: [...services.values()], ...(updates.size && { updates: [...updates.values()] }) };
 }

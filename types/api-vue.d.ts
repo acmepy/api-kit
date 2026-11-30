@@ -13,6 +13,8 @@ export interface ApiVue {
   initialized: Promise<void>;
   login(credentials?: Record<string, unknown>, options?: LoginOptions): Promise<unknown>;
   logout(): Promise<unknown>;
+  checkAndroidUpdate: ApiClient["checkAndroidUpdate"];
+  downloadAndroidUpdate: ApiClient["downloadAndroidUpdate"];
   getTenants: ApiClient["getTenants"];
   setUserTenant: ApiClient["setUserTenant"];
   setSessionTenant: ApiClient["setSessionTenant"];

@@ -89,7 +89,13 @@ const api = await createApi({
   updates: {
     enabled: true,
     mounts: [
-      { mountPath: "/actualizaciones/android", root: "./data/actualizaciones/android", index: true, upload: true },
+      {
+        mountPath: "/actualizaciones/android",
+        root: "./data/actualizaciones/android",
+        index: true,
+        upload: true,
+        android: { metadata: "output-metadata.json", apk: "app-debug.apk" },
+      },
       { mountPath: "/actualizaciones/electron", root: "./data/actualizaciones/electron", index: true },
     ],
   },
@@ -105,6 +111,29 @@ Con `upload: true`, `GET /actualizaciones/android/upload` muestra el formulario 
 Las paginas estan incluidas en el paquete: `src/server/install/assets/updates-index.html` y `updates-upload.html`, copiadas a `dist/assets` al compilar. El indice de descarga se sirve en el montaje con `index: true` y el formulario en `/upload` con `upload: true`. No es necesario copiar HTML al directorio de los APK ni utilizar los archivos de `example/installers`.
 
 Ambas paginas comparten Bootstrap local y la hoja de estilos del visor de logs: tema oscuro, colores, tipografia compacta y cards. Los CSS y el script del formulario se sirven bajo `<mountPath>/assets`, tambien con autenticacion y sin depender de un CDN.
+
+Las rutas de metadata, descarga y subida se registran en OpenAPI con su autenticacion, respuesta JSON/binaria y formulario multipart. `schema.json` incluye una seccion `updates` con los montajes y sus operaciones; no se tratan como servicios de datos ni generan precargas de APK. Para Android, declara `android: { metadata, apk }` con los nombres de ambos archivos. Cuando se habilita la subida, los nombres deben coincidir con esta configuracion.
+
+Client y Vue descubren los montajes Android mediante el manifiesto de `schema`:
+
+```js
+const disponible = await client.checkAndroidUpdate({
+  updater: ApkUpdater,
+});
+
+if (disponible) {
+  await client.downloadAndroidUpdate({
+    updater: ApkUpdater,
+    downloadOptions: { onDownloadProgress: console.log },
+  });
+  await ApkUpdater.install(); // La app decide cuando abrir el instalador.
+}
+// Con Vue: api.checkAndroidUpdate(...) y api.downloadAndroidUpdate(...).
+```
+
+Requiere `schema` habilitado en el servidor y una sesion con token. Recibe el plugin ya disponible en la app, sin instalarlo como dependencia de api-kit. `checkAndroidUpdate()` espera `updater.getInstalledVersion()`, descarga la metadata con el token y sin cache HTTP, y devuelve `true` cuando `elements[0].versionCode` es mayor a `installed.version.code`. Ambos codigos deben ser enteros no negativos. `downloadAndroidUpdate()` llama a `updater.download()` con la URL descubierta y el token actual en `authorization`, y devuelve el resultado del plugin. No es necesario construir URLs ni enviar manualmente el token. Los errores se propagan; no se convierten en `false`.
+
+Si existe mas de un montaje Android, ambos metodos requieren `mountPath`, por ejemplo `{ updater: ApkUpdater, mountPath: "/actualizaciones/android" }`. Sin montajes o con una seleccion ambigua se genera un error. La instalacion y su confirmacion quedan a cargo de la app.
 
 Se admiten hasta 100 MiB por peticion. Se validan extensiones `.apk`/`.json`, nombres simples y metadata JSON de tipo objeto antes de escribir archivos. No se verifica la firma ni el contenido binario del APK. Los archivos conservan su nombre y reemplazan los existentes: por ejemplo, `app-debug.apk` y `output-metadata.json`. Primero se escriben ambos en un directorio temporal y luego se publica el APK seguido del JSON. La publicacion de ambos archivos no constituye una transaccion atomica. Responde `{ ok: true, data: { apk: "app-debug.apk", json: "output-metadata.json" } }`.
 

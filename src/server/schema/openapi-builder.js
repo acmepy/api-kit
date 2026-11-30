@@ -143,6 +143,7 @@ function responsesFor(route) {
     401: { description: "Authentication required" },
     403: { description: "Forbidden" },
   } : {};
+  if (route.responses) return { ...route.responses, ...authResponses };
 
   if (["export", "importTemplate"].includes(route.serviceMethod)) return {
     200: { description: "Archivo exportado", headers: { "Content-Disposition": { schema: { type: "string" } } }, content: {
@@ -212,6 +213,7 @@ function responsesFor(route) {
 }
 
 function requestBodyFor(route, mod) {
+  if (route.requestBody) return route.requestBody;
   if (route.serviceMethod === "import") return { required: true, content: {
     "application/json": { schema: { oneOf: [
       { type: "array", items: { type: "object" } },

@@ -95,7 +95,7 @@ export function createApiVue(client) {
     },
   };
 
-  for (const method of ["getTenants", "setUserTenant", "setSessionTenant", "updateUserOptions", "updateSessionOptions"]) {
+  for (const method of ["checkAndroidUpdate", "downloadAndroidUpdate", "getTenants", "setUserTenant", "setSessionTenant", "updateUserOptions", "updateSessionOptions"]) {
     api[method] = async (...args) => {
       error.value = null;
       try { return await client[method](...args); }

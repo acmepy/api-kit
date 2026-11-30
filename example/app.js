@@ -30,6 +30,7 @@ async function main() {
         root: "./example/data/installers/android",
         index: true,
         upload: true,
+        android: { metadata: "output-metadata.json", apk: "app-debug.apk" },
       }],
     },
     modules: "./example/modules.js",

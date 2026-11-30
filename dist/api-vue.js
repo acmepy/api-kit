@@ -1,6 +1,6 @@
 import { ref, readonly, provide, inject, reactive, watch, onScopeDispose, computed } from 'vue';
 
-const version = "1.6.8";
+const version = "1.6.9";
 
 /** Injection key used by the ApiKit Vue plugin. */
 const ApiVueKey = Symbol("ApiKitVue");
@@ -97,7 +97,7 @@ function createApiVue(client) {
     },
   };
 
-  for (const method of ["getTenants", "setUserTenant", "setSessionTenant", "updateUserOptions", "updateSessionOptions"]) {
+  for (const method of ["checkAndroidUpdate", "downloadAndroidUpdate", "getTenants", "setUserTenant", "setSessionTenant", "updateUserOptions", "updateSessionOptions"]) {
     api[method] = async (...args) => {
       error.value = null;
       try { return await client[method](...args); }

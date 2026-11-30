@@ -20,13 +20,31 @@ export function normalizeUpdateMounts(updates, baseDir) {
     if (paths.has(mountPath)) throw new ConfigError(`Montaje de updates repetido: ${mountPath}`);
     if (mount.index !== undefined && typeof mount.index !== "boolean") throw new ConfigError("updates.index debe ser booleano");
     if (mount.upload !== undefined && typeof mount.upload !== "boolean") throw new ConfigError("updates.upload debe ser booleano");
+    const android = mount.android;
+    if (android !== undefined && (!android || typeof android !== "object" || Array.isArray(android)
+      || !["metadata", "apk"].every(key => typeof android[key] === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(android[key]))
+      || !android.metadata.endsWith(".json") || !android.apk.endsWith(".apk"))) throw new ConfigError("updates.android requiere nombres de archivo metadata (.json) y apk (.apk)");
     paths.add(mountPath);
-    return { mountPath, root: path.resolve(baseDir, mount.root), index: mount.index === true, upload: mount.upload === true };
+    return { mountPath, root: path.resolve(baseDir, mount.root), index: mount.index === true, upload: mount.upload === true, ...(android && { android: { ...android } }) };
   }).sort((a, b) => b.mountPath.length - a.mountPath.length);
 }
 
-export function installUpdateRoutes(router, mounts, authorize) {
+export function installUpdateRoutes(router, mounts, authorize, routeRegistry, strategies) {
   for (const mount of mounts) {
+    const register = (operation, method, file, responses, requestBody) => routeRegistry.register({
+      module: "updates", operationId: `updates.${mount.mountPath}.${operation}`, serviceMethod: operation,
+      method, expressPath: `${mount.mountPath === "/" ? "" : mount.mountPath}/${file}`,
+      openApiPath: `${mount.mountPath === "/" ? "" : mount.mountPath}/${file}`,
+      auth: { required: true, strategies }, permissions: [], summary: operation,
+      responses, requestBody, updateMount: { mountPath: mount.mountPath, ...(mount.android && { android: mount.android }) },
+    });
+    if (mount.android) {
+      register("metadata", "get", mount.android.metadata, { 200: { description: "Metadata Android", content: { "application/json": { schema: { type: "object", properties: { elements: { type: "array", items: { type: "object", properties: { versionCode: { type: "integer" } } } } } } } } } });
+      register("download", "get", mount.android.apk, { 200: { description: "APK Android", content: { "application/vnd.android.package-archive": { schema: { type: "string", format: "binary" } } } }, 206: { description: "Descarga parcial" } });
+    } else register("download", "get", "{filename}", { 200: { description: "Archivo de actualización", content: { "application/octet-stream": { schema: { type: "string", format: "binary" } } } } });
+    if (mount.upload) register("upload", "post", "upload", { 200: { description: "Archivos publicados" }, 400: { description: "Archivos o metadata inválidos" }, 413: { description: "Más de 100 MiB" }, 415: { description: "Se requiere multipart/form-data" } }, {
+      required: true, content: { "multipart/form-data": { schema: { type: "object", required: ["apk", "json"], properties: { apk: { type: "string", format: "binary" }, json: { type: "string", format: "binary" } } } } },
+    });
     const files = express.static(mount.root, { index: false, redirect: false, dotfiles: "ignore", fallthrough: false });
     router.use(mount.mountPath, authorize({ auth: { required: true } }), async (req, res, next) => {
       if (["GET", "HEAD"].includes(req.method)) {

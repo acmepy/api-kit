@@ -143,6 +143,15 @@ export interface ClientSession {
   [key: string]: unknown;
 }
 
+export interface AndroidUpdateOptions {
+  mountPath?: string;
+  updater: { getInstalledVersion(): Promise<{ version: { code: number } }> };
+}
+export interface AndroidDownloadOptions {
+  mountPath?: string;
+  updater: { download(url: string, options: Record<string, unknown>): Promise<unknown> };
+  downloadOptions?: Record<string, unknown>;
+}
 export class ApiClient {
   constructor(options?: ApiClientOptions);
   readonly baseUrl: string;
@@ -153,6 +162,8 @@ export class ApiClient {
   tenantId(): string | number | undefined;
   refreshSession(): Promise<ApiResponse<ClientSession>>;
   getTenants(): Promise<ApiResponse<TenantInfo[]>>;
+  checkAndroidUpdate(options: AndroidUpdateOptions): Promise<boolean>;
+  downloadAndroidUpdate(options: AndroidDownloadOptions): Promise<unknown>;
   setUserTenant(tenantId: string | number): Promise<ApiResponse<NonNullable<ClientSession["user"]>>>;
   setSessionTenant(tenantId: string | number): Promise<ApiResponse<ClientSession>>;
   updateUserOptions(options: Record<string, unknown>): Promise<ApiResponse<NonNullable<ClientSession["user"]>>>;

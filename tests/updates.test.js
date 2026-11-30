@@ -8,17 +8,19 @@ import { JSDOM } from "jsdom";
 import { createApi } from "../src/server/index.js";
 import { normalizeUpdateMounts } from "../src/server/install/updates.services.js";
 import { createTestSeq } from "./helpers/seq.js";
+import { createApiClient, MapAdapter } from "../src/client/index.js";
+import { createApiVue } from "../src/vue/index.js";
 
 const fetch = (url, options = {}) => globalThis.fetch(url, {
   ...options, headers: { Authorization: `Basic ${Buffer.from("admin:1234").toString("base64")}`, ...options.headers },
 });
 
-async function fixture(t, updates, auth = { secret: "updates-test-secret", strategies: ["basic", "bearer"], logging: false }) {
+async function fixture(t, updates, auth = { secret: "updates-test-secret", strategies: ["basic", "bearer"], logging: false }, options = {}) {
   const baseDir = await mkdtemp(path.join(os.tmpdir(), "api-kit-updates-"));
   for (const dir of ["android/nested", "electron", "private"]) await mkdir(path.join(baseDir, dir), { recursive: true });
   for (const [name, content] of Object.entries({ "android/app.apk": "ANDROID", "android/a&b'.apk": "APK", "android/.hidden.apk": "HIDDEN", "android/nested/version.apk": "NESTED", "electron/app.exe": "ELECTRON", "electron/latest.yml": "version: 1.2.3", "private/secret.txt": "SECRET" })) await writeFile(path.join(baseDir, name), content);
   const seq = createTestSeq({ logging: false });
-  const api = await createApi({ seq, baseDir, basePath: "/api", updates, auth });
+  const api = await createApi({ seq, baseDir, basePath: "/api", updates, auth, ...options });
   if (api.auth) {
     await seq.authenticate();
     await seq.init();
@@ -138,7 +140,61 @@ it("validates update mounts and resolves relative roots against baseDir", () => 
     { enabled: true, mounts: [mounts[0], mounts[0]] },
     { enabled: true, mounts: [{ mountPath: "/updates", root: "files", index: "true" }] },
     { enabled: true, mounts: [{ mountPath: "/updates", root: "files", upload: "true" }] },
+    { enabled: true, mounts: [{ mountPath: "/updates", root: "files", android: { metadata: "../metadata.json", apk: "app.apk" } }] },
   ]) assert.throws(() => normalizeUpdateMounts(config, base));
+});
+
+it("discovers authenticated Android endpoints in OpenAPI/schema and checks and downloads through client/Vue", async t => {
+  const mountPath = "/installers/android";
+  const { url } = await fixture(t, { enabled: true, mounts: [{ mountPath, root: "android", upload: true,
+    android: { metadata: "release.json", apk: "release.apk" } }] }, undefined, {
+    schema: { auth: true, permission: false }, openapi: { auth: true, permission: false },
+  });
+  const form = new FormData();
+  form.append("apk", new Blob(["APK CONTENT"]), "release.apk");
+  form.append("json", new Blob(['{"elements":[{"versionCode":20}]}']), "release.json");
+  assert.equal((await fetch(`${url}${mountPath}/upload`, { method: "POST", body: form })).status, 200);
+  const invalid = new FormData();
+  invalid.append("apk", new Blob(["WRONG"]), "other.apk");
+  invalid.append("json", new Blob(['{}']), "release.json");
+  assert.equal((await fetch(`${url}${mountPath}/upload`, { method: "POST", body: invalid })).status, 400);
+  const doc = await (await fetch(`${url}/api/openapi.json`)).json();
+  const metadata = doc.paths[`${mountPath}/release.json`].get;
+  assert.equal(metadata.responses[200].content['application/json'].schema.type, "object");
+  assert.deepEqual(metadata.security, [{ bearerAuth: [] }, { basicAuth: [] }]);
+  const download = doc.paths[`${mountPath}/release.apk`].get;
+  assert.equal(download.responses[200].content['application/vnd.android.package-archive'].schema.format, "binary");
+  assert.ok(download.responses[401]);
+  const upload = doc.paths[`${mountPath}/upload`].post;
+  assert.deepEqual(upload.requestBody.content['multipart/form-data'].schema.required, ["apk", "json"]);
+  assert.ok(upload.responses[413]);
+  const schema = await (await fetch(`${url}/api/schema.json`)).json();
+  assert.deepEqual(schema.updates, [{ mountPath, platform: "android", operations: {
+    metadata: { method: "GET", path: `${mountPath}/release.json` },
+    download: { method: "GET", path: `${mountPath}/release.apk` },
+    upload: { method: "POST", path: `${mountPath}/upload` },
+  } }]);
+  assert.equal(schema.services.length, 0, "Updates are not synchronized as model data");
+  const client = createApiClient({ url: `${url}/api`, adapter: new MapAdapter(), createAdapter: () => new MapAdapter(), changes: false, sse: false });
+  t.after(() => client.destroy());
+  await client.login({ username: "admin", password: "1234" });
+  const api = createApiVue(client);
+  t.after(() => api.dispose());
+  await api.initialized;
+  const progress = () => {};
+  const updater = {
+    async getInstalledVersion() { return { version: { code: 10 } }; },
+    async download(downloadUrl, options) {
+      assert.equal(downloadUrl, `${url}${mountPath}/release.apk`);
+      assert.equal(options.onDownloadProgress, progress);
+      assert.equal(options.authorization, `Bearer ${await client.token()}`);
+      const response = await globalThis.fetch(downloadUrl, { headers: { Authorization: options.authorization } });
+      assert.equal(response.status, 200);
+      return response.text();
+    },
+  };
+  assert.equal(await api.checkAndroidUpdate({ updater }), true);
+  assert.equal(await api.downloadAndroidUpdate({ updater, downloadOptions: { onDownloadProgress: progress } }), "APK CONTENT");
 });
 
 it("uploads an authenticated APK and metadata, replaces files and rejects invalid submissions", async t => {

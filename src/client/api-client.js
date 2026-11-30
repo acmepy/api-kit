@@ -205,6 +205,41 @@ export class ApiClient {
 
   getTenants() { return this.request("/me/tenants"); }
 
+  async #androidUpdate(mountPath) {
+    await this.syncServices();
+    const schema = await this.#cachedDocument(this.#services.get("schema"));
+    const mounts = (schema?.updates || []).filter(mount => mount.platform === "android" && (!mountPath || mount.mountPath === mountPath));
+    if (mounts.length !== 1) throw new Error(mounts.length ? "Hay varios montajes Android; indique mountPath" : "No hay actualizaciones Android configuradas");
+    return mounts[0];
+  }
+
+  #updateUrl(path) {
+    if (typeof path !== "string" || !path) throw new TypeError("Ruta de actualización inválida");
+    const url = new URL(path, `${this.#host}/`);
+    if (url.origin !== new URL(this.#host).origin) throw new TypeError("La actualización debe pertenecer al mismo servidor");
+    return url.href;
+  }
+
+  async checkAndroidUpdate({ mountPath, updater } = {}) {
+    if (typeof updater?.getInstalledVersion !== "function") throw new TypeError("updater requiere getInstalledVersion()");
+    const mount = await this.#androidUpdate(mountPath);
+    const installed = await updater.getInstalledVersion();
+    const current = installed?.version?.code;
+    if (!Number.isSafeInteger(current) || current < 0) throw new TypeError("Código de versión instalada inválido");
+    const metadata = await this.request(this.#updateUrl(mount.operations.metadata?.path), { requireToken: true, cache: "no-store" });
+    const available = metadata?.elements?.[0]?.versionCode;
+    if (!Number.isSafeInteger(available) || available < 0) throw new TypeError("versionCode inválido en la metadata");
+    return available > current;
+  }
+
+  async downloadAndroidUpdate({ mountPath, updater, downloadOptions = {} } = {}) {
+    if (typeof updater?.download !== "function") throw new TypeError("updater requiere download()");
+    const mount = await this.#androidUpdate(mountPath);
+    const token = await this.token();
+    if (!token) throw new ApiClientError("Sesion local requerida", { status: 401 });
+    return updater.download(this.#updateUrl(mount.operations.download?.path), { ...downloadOptions, authorization: `Bearer ${token}` });
+  }
+
   async updateUserOptions(options) {
     return this.#updateUser("/me/options", { options });
   }
@@ -823,7 +858,8 @@ export class ApiClient {
   }
 
   url(path, query = {}) {
-    const url = new URL(joinUrl(joinUrl(this.#host, this.#baseUrl), path));
+    const url = new URL(/^https?:\/\//i.test(path) ? path : joinUrl(joinUrl(this.#host, this.#baseUrl), path));
+    if (url.origin !== new URL(this.#host).origin) throw new TypeError("La URL debe pertenecer al mismo servidor");
     for (const [key, value] of Object.entries(query || {})) {
       if (value === undefined || value === null) continue;
       url.searchParams.set(key, String(value));

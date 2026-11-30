@@ -20,6 +20,7 @@ export async function uploadUpdate(req, res, mount) {
   const apk = form.get("apk");
   const json = form.get("json");
   if ([...form.keys()].length !== 2 || !apk || !json || typeof apk === "string" || typeof json === "string") return fail(400, "Se requiere un APK y un JSON, en los campos apk y json");
+  if (mount.android && (apk.name !== mount.android.apk || json.name !== mount.android.metadata)) return fail(400, `Se requieren los archivos ${mount.android.apk} y ${mount.android.metadata}`);
   for (const [file, extension] of [[apk, ".apk"], [json, ".json"]]) {
     if (!file.size || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(file.name) || path.extname(file.name).toLowerCase() !== extension) return fail(400, "Nombre o extensión de archivo inválido");
   }
