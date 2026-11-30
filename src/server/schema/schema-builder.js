@@ -22,6 +22,7 @@ export function buildSchemaDocument({ routes, modules, session } = {}) {
       name: route.module,
       tableName: module.model?.tableName,
       primaryKeyAttributes: module.model?.primaryKeyAttributes || ["id"],
+      primaryKeyTypes: Object.fromEntries((module.model?.primaryKeyAttributes || []).map(field => [field, module.model.rawAttributes[field].type.key])),
       ...(module.model?.options.tenant && { tenant: module.model.options.tenant }),
       details: Object.fromEntries((module.model?.getAssociationIncludes?.() || [])
         .filter(({ as }) => Object.hasOwn(module.config?.details || {}, as))

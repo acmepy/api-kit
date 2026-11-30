@@ -4,6 +4,34 @@ import yep from "yep";
 import { createTestSeq } from "./helpers/seq.js";
 import { BaseService, defineResource, NotFoundError, ValidationError, getContext, runWithContext } from "../src/server/index.js";
 
+it("compares date components of composite update keys by instant and rejects actual key changes", async () => {
+  const key = { fecInv: "2026-11-30T03:00:00.000Z", codBien: "AB01" };
+  let writes = 0;
+  const model = {
+    primaryKeyAttribute: "fecInv", primaryKeyAttributes: ["fecInv", "codBien"],
+    rawAttributes: { fecInv: { type: "date" }, codBien: { type: "string" } },
+    getAssociationIncludes: () => [],
+    async update(_data, { where }) {
+      writes++;
+      assert.equal(where.fecInv.getTime(), Date.parse(key.fecInv));
+      assert.equal(where.codBien, key.codBien);
+    },
+    async findByPk() { return { ...key, codSucursal: "03" }; },
+  };
+  const service = new BaseService({ model, schemas: {
+    update: yep.fromJsonSchema({ type: "object", properties: { codSucursal: { type: "string" } } }),
+  } });
+  for (const fecInv of [key.fecInv, "2026-11-30T00:00:00.000-03:00", new Date(key.fecInv), "2026-11-30_00.00.00.000-0300"]) {
+    const result = await service.update({ params: { id: { ...key, fecInv: "2026-11-30_00.00.00.000-0300" } }, body: { ...key, fecInv, codSucursal: "03" } });
+    assert.equal(result.data.codSucursal, "03");
+  }
+  assert.equal(writes, 4);
+  for (const changed of [{ fecInv: "2026-11-30T03:00:00.001Z" }, { codBien: "AB02" }]) {
+    await assert.rejects(service.update({ params: { id: key }, body: { ...key, ...changed } }), /No se puede modificar la clave primaria/);
+    assert.equal(writes, 4, "Changed keys must be rejected before touching the model");
+  }
+});
+
 describe("BaseService list filters", () => {
   let service;
 

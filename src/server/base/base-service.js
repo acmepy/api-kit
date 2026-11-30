@@ -8,6 +8,7 @@ import { tenantValues, tenantAttribute } from "../context/tenant-context.js";
 import { createExportPdfTemplate, exportValue } from "../export/pdf-template.js";
 import { parseCsv, encodeCsv } from "../import/csv.js";
 import { importRows } from "../import/importer.js";
+import { parseUrlDateTime } from "../../date-time.js";
 
 const FILTER_OPERATORS = { eq: Op.eq, equal: Op.eq, igual: Op.eq, gt: Op.gt, greater: Op.gt, mayor: Op.gt, gte: Op.gte, greaterOrEqual: Op.gte, mayorIgual: Op.gte, lt: Op.lt, less: Op.lt, menor: Op.lt, lte: Op.lte, lessOrEqual: Op.lte, menorIgual: Op.lte, like: Op.like, notLike: Op.notLike, in: Op.in, incluido: Op.in, between: Op.between };
 const FILTER_OPERATOR_NAMES = new Map(Object.entries(FILTER_OPERATORS).map(([name, op]) => [op, name]));
@@ -220,7 +221,9 @@ export class BaseService {
     const where = composite ? key : { [pk]: key };
     if (composite) {
       for (const [field, value] of Object.entries(key)) {
-        if (masterBody?.[field] !== undefined && await this.#castFilterValue(field, masterBody[field], this.#model.rawAttributes[field]) !== value) {
+        if (masterBody?.[field] === undefined) continue;
+        const supplied = await this.#castFilterValue(field, masterBody[field], this.#model.rawAttributes[field]);
+        if (supplied instanceof Date && value instanceof Date ? supplied.getTime() !== value.getTime() : supplied !== value) {
           throw new ValidationError(`No se puede modificar la clave primaria "${field}"`);
         }
       }
@@ -423,6 +426,7 @@ export class BaseService {
 
   async #castFilterValue(field, value, definition) {
     const type = this.#filterType(definition);
+    if (type === "date") value = parseUrlDateTime(value);
     const schema = yep.fromJsonSchema({ type: 'object', properties: { [field]: { type } } })
     return await schema.validateAt(field, { [field]: value });
   }

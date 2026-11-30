@@ -1,5 +1,6 @@
 import { Op } from "seq";
 import dayjs from "dayjs";
+import { parseUrlDateTime } from "../../date-time.js";
 import { verifyJwt } from "iam/express";
 import { getContext } from "../context/request-context.js";
 import { ValidationError } from "../errors/validation-error.js";
@@ -309,7 +310,7 @@ function findAuditModel(modules, models) {
 
 function parseSince(value) {
   if (!value) throw new ValidationError("Parametro since requerido", { errors: { since: "Requerido" } });
-  const text = String(value).replace(/^(\d{4}-\d{2}-\d{2})_(\d{2})\.(\d{2})\.(\d{2})\.(\d{3})([+-]\d{2})(\d{2})$/, "$1T$2:$3:$4.$5$6:$7");
+  const text = parseUrlDateTime(String(value));
   const date = new Date(text);
   if (Number.isNaN(date.getTime())) throw new ValidationError("Parametro since invalido", { errors: { since: "Fecha invalida" } });
   return date;

@@ -1302,6 +1302,7 @@ function buildSchemaDocument({ routes, modules, session } = {}) {
       name: route.module,
       tableName: module.model?.tableName,
       primaryKeyAttributes: module.model?.primaryKeyAttributes || ["id"],
+      primaryKeyTypes: Object.fromEntries((module.model?.primaryKeyAttributes || []).map(field => [field, module.model.rawAttributes[field].type.key])),
       ...(module.model?.options.tenant && { tenant: module.model.options.tenant }),
       details: Object.fromEntries((module.model?.getAssociationIncludes?.() || [])
         .filter(({ as }) => Object.hasOwn(module.config?.details || {}, as))
@@ -1932,6 +1933,10 @@ async function importRows(service, rows, args = {}) {
   return { ok: summary.failed === 0, data: summary };
 }
 
+function parseUrlDateTime(value) {
+  return typeof value === "string" ? value.replace(/^(\d{4}-\d{2}-\d{2})_(\d{2})\.(\d{2})\.(\d{2})\.(\d{3})([+-]\d{2})(\d{2})$/, "$1T$2:$3:$4.$5$6:$7") : value;
+}
+
 const FILTER_OPERATORS = { eq: Op.eq, equal: Op.eq, igual: Op.eq, gt: Op.gt, greater: Op.gt, mayor: Op.gt, gte: Op.gte, greaterOrEqual: Op.gte, mayorIgual: Op.gte, lt: Op.lt, less: Op.lt, menor: Op.lt, lte: Op.lte, lessOrEqual: Op.lte, menorIgual: Op.lte, like: Op.like, notLike: Op.notLike, in: Op.in, incluido: Op.in, between: Op.between };
 const FILTER_OPERATOR_NAMES = new Map(Object.entries(FILTER_OPERATORS).map(([name, op]) => [op, name]));
 const RANGE_OPERATORS = new Set([Op.gt, Op.gte, Op.lt, Op.lte, Op.between]);
@@ -2143,7 +2148,9 @@ class BaseService {
     const where = composite ? key : { [pk]: key };
     if (composite) {
       for (const [field, value] of Object.entries(key)) {
-        if (masterBody?.[field] !== undefined && await this.#castFilterValue(field, masterBody[field], this.#model.rawAttributes[field]) !== value) {
+        if (masterBody?.[field] === undefined) continue;
+        const supplied = await this.#castFilterValue(field, masterBody[field], this.#model.rawAttributes[field]);
+        if (supplied instanceof Date && value instanceof Date ? supplied.getTime() !== value.getTime() : supplied !== value) {
           throw new ValidationError(`No se puede modificar la clave primaria "${field}"`);
         }
       }
@@ -2346,6 +2353,7 @@ class BaseService {
 
   async #castFilterValue(field, value, definition) {
     const type = this.#filterType(definition);
+    if (type === "date") value = parseUrlDateTime(value);
     const schema = yep.fromJsonSchema({ type: 'object', properties: { [field]: { type } } });
     return await schema.validateAt(field, { [field]: value });
   }
@@ -3072,7 +3080,7 @@ function findAuditModel(modules, models) {
 
 function parseSince(value) {
   if (!value) throw new ValidationError("Parametro since requerido", { errors: { since: "Requerido" } });
-  const text = String(value).replace(/^(\d{4}-\d{2}-\d{2})_(\d{2})\.(\d{2})\.(\d{2})\.(\d{3})([+-]\d{2})(\d{2})$/, "$1T$2:$3:$4.$5$6:$7");
+  const text = parseUrlDateTime(String(value));
   const date = new Date(text);
   if (Number.isNaN(date.getTime())) throw new ValidationError("Parametro since invalido", { errors: { since: "Fecha invalida" } });
   return date;
@@ -4217,7 +4225,7 @@ function viewerBrowser() {
   entries();
 }
 
-const version = "1.6.9";
+const version = "1.7.0";
 
 /** Standalone Express router: the host chooses its mount point and authorization. */
 function createLogViewer(options = {}) {

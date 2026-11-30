@@ -2,6 +2,7 @@ import { it } from "node:test";
 import assert from "node:assert/strict";
 import { BaseService } from "../src/client/services/base-service.js";
 import { createAdapter } from "../src/client/adapters/index.js";
+import { formatUrlDateTime } from "../src/date-time.js";
 
 for (const type of ["memory", "localStorage", "indexedDB"]) {
   it(`${type} keeps native composite keys distinct through offline CRUD, push and SSE`, async () => {
@@ -82,4 +83,24 @@ it("composite cache keys follow attribute order and preserve zero and leading ze
   const single = new BaseService({ client: {}, name: "simple", primaryKeyAttributes: ["codigo"] });
   assert.equal(single.keyOf({ codigo: 0 }), 0);
   assert.equal(single.keyOf({ codigo: "001|A" }), "001|A");
+});
+
+it("formats date primary keys in URLs like changes without modifying bodies or cache keys", async () => {
+  const calls = [];
+  const service = new BaseService({ name: "inventarios", primaryKeyAttributes: ["fecInv", "codBien"],
+    primaryKeyTypes: { fecInv: "DATE", codBien: "STRING" },
+    operations: Object.fromEntries(["get", "update", "remove"].map(name => [name, { method: name === "get" ? "GET" : name === "update" ? "PUT" : "DELETE", path: "/inventarios/{id}" }])),
+    client: { request: async (path, options) => { calls.push({ path, ...options }); return { ok: true }; } },
+  });
+  const key = { fecInv: "2026-06-30T03:00:00.123Z", codBien: "CM020028" };
+  const body = { ...key, codSucursal: "03" };
+  for (const name of ["get", "update", "remove"]) await service.request(name, { params: { id: key }, body });
+  const formatted = formatUrlDateTime(key.fecInv);
+  for (const call of calls) {
+    assert.equal(call.path, `/inventarios/${encodeURIComponent(formatted)}`);
+    assert.deepEqual(call.query, { fecInv: formatted, codBien: key.codBien });
+    assert.equal(call.body, body);
+  }
+  assert.equal(service.keyOf(key), `${key.fecInv}|CM020028`);
+  assert.equal(key.fecInv, "2026-06-30T03:00:00.123Z");
 });

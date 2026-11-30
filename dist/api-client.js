@@ -1,6 +1,12 @@
 import yep from 'yep';
-import * as idbKeyval from 'idb-keyval';
 import dayjs from 'dayjs';
+import * as idbKeyval from 'idb-keyval';
+
+function formatUrlDateTime(value) {
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}_\d{2}\.\d{2}\.\d{2}\.\d{3}[+-]\d{4}$/.test(value)) return value;
+  const date = dayjs(value);
+  return date.isValid() ? date.format("YYYY-MM-DD_HH.mm.ss.SSSZZ") : value;
+}
 
 function fillPath(path, params = {}) {
   return path.replace(/\{([^}]+)\}/g, (_, key) => encodeURIComponent(params[key]));
@@ -309,13 +315,14 @@ class ApiClientError extends Error {
 class BaseService {
   #temporaryStorage = null;
 
-  constructor({ client, name, tableName, path, operations = {}, schemas = {}, primaryKeyAttributes = ["id"], details = {}, tenant, prefix = "api", createAdapter }) {
+  constructor({ client, name, tableName, path, operations = {}, schemas = {}, primaryKeyAttributes = ["id"], primaryKeyTypes = {}, details = {}, tenant, prefix = "api", createAdapter }) {
     this.client = client;
     this.name = name;
     this.tableName = tableName;
     this.path = path;
     this.operations = operations;
     this.primaryKeyAttributes = primaryKeyAttributes;
+    this.primaryKeyTypes = primaryKeyTypes;
     this.details = details;
     this.tenant = tenant;
     this.schemas = Object.keys(schemas).length > 0 ? schemas : null;
@@ -702,9 +709,12 @@ class BaseService {
     const tenantId = this.client.tenantId?.();
     if (attribute && tenantId !== undefined) query = { ...query, [attribute]: tenantId };
     if ((params.id && typeof params.id === "object") || (params.id !== undefined && this.primaryKeyAttributes.length > 1)) {
-      const key = this.#keyValues(params.id);
+      const key = Object.fromEntries(Object.entries(this.#keyValues(params.id)).map(([field, value]) => [field,
+        this.primaryKeyTypes[field]?.toLowerCase() === "date" ? formatUrlDateTime(value) : value]));
       query = { ...query, ...key };
       params = { ...params, id: key[this.primaryKeyAttributes[0]] };
+    } else if (params.id !== undefined && this.primaryKeyTypes[this.primaryKeyAttributes[0]]?.toLowerCase() === "date") {
+      params = { ...params, id: formatUrlDateTime(params.id) };
     }
     return this.client.request(fillPath(operation.path, params), { ...options, method: operation.method, query, body });
   }
@@ -1040,7 +1050,7 @@ class SessionService extends BaseService {
   }
 }
 
-const version = "1.6.9";
+const version = "1.7.0";
 
 const DEFAULT_PREFIX = "api";
 const DEFAULT_SESSION_KEY = `${DEFAULT_PREFIX}:session`;
@@ -1814,7 +1824,7 @@ class ApiClient {
     const controller = new AbortController();
     this.#changesAbort = controller;
     await this.#restoreLastReceivedAt();
-    const requestedSince = this.#normalizeDateTime(since || this.#lastReceivedAt || new Date(0));
+    const requestedSince = formatUrlDateTime(since || this.#lastReceivedAt || new Date(0));
     const query = { since: requestedSince };
     let response;
     try {
@@ -2137,7 +2147,7 @@ class ApiClient {
   async #restoreLastReceivedAt() {
     if (this.#lastReceivedAt) return;
     const saved = await this.#adapter.get("changes:metadata");
-    if (saved?.lastUpdateAt) this.#lastReceivedAt = this.#normalizeDateTime(saved.lastUpdateAt);
+    if (saved?.lastUpdateAt) this.#lastReceivedAt = formatUrlDateTime(saved.lastUpdateAt);
   }
 
   async markDataReceived(lastUpdateAt) {
@@ -2148,16 +2158,10 @@ class ApiClient {
       if (version !== this.#sessionVersion) return;
       const value = Date.parse(saved?.lastUpdateAt) > Date.parse(lastUpdateAt) ? saved.lastUpdateAt : lastUpdateAt;
       await this.#adapter.put("changes:metadata", { id: "changes:metadata", lastUpdateAt: value });
-      this.#lastReceivedAt = this.#normalizeDateTime(value);
+      this.#lastReceivedAt = formatUrlDateTime(value);
     });
     this.#receivedAtWrite = write.catch(() => {});
     return write;
-  }
-
-  #normalizeDateTime(value) {
-    if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}_\d{2}\.\d{2}\.\d{2}\.\d{3}[+-]\d{4}$/.test(value)) return value;
-    const date = dayjs(value);
-    return date.isValid() ? date.format("YYYY-MM-DD_HH.mm.ss.SSSZZ") : value;
   }
 
   #clearScheduledServiceSyncs() {

@@ -1,5 +1,6 @@
 import { BaseService } from "./services/base-service.js";
 import dayjs from "dayjs";
+import { formatUrlDateTime } from "../date-time.js";
 import { defaultAdapter } from "./adapters/index.js";
 import { ApiClientError } from "./errors.js";
 import { encodeBody, downloadFilename } from "./http.js";
@@ -782,7 +783,7 @@ export class ApiClient {
     const controller = new AbortController();
     this.#changesAbort = controller;
     await this.#restoreLastReceivedAt();
-    const requestedSince = this.#normalizeDateTime(since || this.#lastReceivedAt || new Date(0));
+    const requestedSince = formatUrlDateTime(since || this.#lastReceivedAt || new Date(0));
     const query = { since: requestedSince };
     let response;
     try {
@@ -1105,7 +1106,7 @@ export class ApiClient {
   async #restoreLastReceivedAt() {
     if (this.#lastReceivedAt) return;
     const saved = await this.#adapter.get("changes:metadata");
-    if (saved?.lastUpdateAt) this.#lastReceivedAt = this.#normalizeDateTime(saved.lastUpdateAt);
+    if (saved?.lastUpdateAt) this.#lastReceivedAt = formatUrlDateTime(saved.lastUpdateAt);
   }
 
   async markDataReceived(lastUpdateAt) {
@@ -1116,16 +1117,10 @@ export class ApiClient {
       if (version !== this.#sessionVersion) return;
       const value = Date.parse(saved?.lastUpdateAt) > Date.parse(lastUpdateAt) ? saved.lastUpdateAt : lastUpdateAt;
       await this.#adapter.put("changes:metadata", { id: "changes:metadata", lastUpdateAt: value });
-      this.#lastReceivedAt = this.#normalizeDateTime(value);
+      this.#lastReceivedAt = formatUrlDateTime(value);
     });
     this.#receivedAtWrite = write.catch(() => {});
     return write;
-  }
-
-  #normalizeDateTime(value) {
-    if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}_\d{2}\.\d{2}\.\d{2}\.\d{3}[+-]\d{4}$/.test(value)) return value;
-    const date = dayjs(value);
-    return date.isValid() ? date.format("YYYY-MM-DD_HH.mm.ss.SSSZZ") : value;
   }
 
   #clearScheduledServiceSyncs() {

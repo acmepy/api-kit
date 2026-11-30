@@ -199,6 +199,7 @@ export interface ServiceOptions {
   operations?: Record<string, unknown>;
   schemas?: Record<string, unknown>;
   primaryKeyAttributes?: string[];
+  primaryKeyTypes?: Record<string, string>;
   details?: Record<string, { foreignKey: string; primaryKeyAttributes: string[]; tenant?: { attribute: string }; schemas?: Record<string, unknown> }>;
   tenant?: { attribute: string };
   prefix?: string;
@@ -232,6 +233,7 @@ export class BaseService<T extends ServiceRecord = ServiceRecord> {
   readonly operations: Record<string, unknown>;
   readonly schemas: Record<string, unknown> | null;
   readonly primaryKeyAttributes: string[];
+  readonly primaryKeyTypes: Record<string, string>;
   readonly details: NonNullable<ServiceOptions["details"]>;
   readonly prefix: string;
   readonly adapter: StorageAdapter<T>;
