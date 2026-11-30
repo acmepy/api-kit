@@ -1,0 +1,10 @@
+<!doctype html><html lang="es" data-bs-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Subir APK y metadata</title><link rel="stylesheet" href="{{base}}/assets/bootstrap.min.css"><link rel="stylesheet" href="{{base}}/assets/viewer.css"></head><body>
+<header class="navbar border-bottom px-3 px-lg-4"><a class="navbar-brand" href="{{base}}/">Actualizaciones</a><span class="small text-secondary">APLICACIONES / INSTALADORES</span></header>
+<main class="container-fluid px-3 px-lg-4 py-4"><nav aria-label="Ubicaci?n"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="{{base}}/">Actualizaciones</a></li><li class="breadcrumb-item active" aria-current="page">Subir APK y metadata</li></ol></nav>
+<section class="card mb-4"><div class="card-body"><h1 class="h6">Subir APK y metadata</h1><p class="text-secondary mb-0">Selecciona ambos archivos para publicar la actualizaci?n. Los archivos con el mismo nombre ser?n reemplazados.</p></div></section>
+<section class="card mb-4"><div class="card-body"><form id="uploadForm" action="{{base}}/upload" method="post" enctype="multipart/form-data"><div class="row g-3 align-items-end">
+<div class="col-12 col-lg-5"><label for="apk" class="form-label small">Archivo APK</label><input class="form-control form-control-sm" type="file" id="apk" name="apk" accept=".apk" required></div>
+<div class="col-12 col-lg-5"><label for="json" class="form-label small">Metadata JSON</label><input class="form-control form-control-sm" type="file" id="json" name="json" accept=".json" required></div>
+<div class="col-12 col-lg-2"><button class="btn btn-outline-success btn-sm w-100" type="submit">Subir archivos</button></div></div><p class="form-text mb-0">M?ximo 100 MiB por petici?n.</p></form></div></section>
+<section class="card"><div class="card-header small">RESULTADO</div><div class="card-body"><pre id="result" class="small text-wrap text-break mb-0" role="status" aria-live="polite">Selecciona los archivos para comenzar.</pre></div></section>
+</main><script src="{{base}}/assets/updates-upload.js" defer></script></body></html>

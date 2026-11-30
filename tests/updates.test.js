@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, rm, symlink } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
+import http from "node:http";
 import { JSDOM } from "jsdom";
 import { createApi } from "../src/server/index.js";
 import { normalizeUpdateMounts } from "../src/server/install/updates.services.js";
@@ -136,5 +137,65 @@ it("validates update mounts and resolves relative roots against baseDir", () => 
     { enabled: true, mounts: [{ mountPath: "/updates/:file", root: "files" }] },
     { enabled: true, mounts: [mounts[0], mounts[0]] },
     { enabled: true, mounts: [{ mountPath: "/updates", root: "files", index: "true" }] },
+    { enabled: true, mounts: [{ mountPath: "/updates", root: "files", upload: "true" }] },
   ]) assert.throws(() => normalizeUpdateMounts(config, base));
+});
+
+it("uploads an authenticated APK and metadata, replaces files and rejects invalid submissions", async t => {
+  const { url, baseDir } = await fixture(t, { enabled: true, mounts: [
+    { ...mounts[0], upload: true }, mounts[1],
+  ] });
+  const endpoint = `${url}/actualizaciones/android/upload`;
+  const oversizedStatus = await new Promise((resolve, reject) => {
+    const req = http.request(endpoint, { method: "POST", headers: {
+      Authorization: `Basic ${Buffer.from("admin:1234").toString("base64")}`,
+      "Content-Type": "multipart/form-data; boundary=test", "Content-Length": 100 * 1024 * 1024 + 1,
+    } }, res => { res.resume(); resolve(res.statusCode); });
+    req.on("error", reject); req.end();
+  });
+  assert.equal(oversizedStatus, 413);
+  const form = (apkName = "app-debug.apk", metadata = '{"elements":[{"versionCode":2}]}') => {
+    const data = new FormData();
+    data.append("apk", new Blob(["NEW APK"]), apkName);
+    data.append("json", new Blob([metadata]), "output-metadata.json");
+    return data;
+  };
+  assert.equal((await globalThis.fetch(endpoint)).status, 401);
+  assert.equal((await globalThis.fetch(endpoint, { method: "POST", body: form() })).status, 401);
+  assert.match(await (await fetch(`${url}/actualizaciones/android/`)).text(), /Subir APK y metadata/);
+  const page = await fetch(endpoint);
+  assert.equal(page.status, 200);
+  const dom = new JSDOM(await page.text());
+  assert.equal(dom.window.document.documentElement.dataset.bsTheme, "dark");
+  assert.ok(dom.window.document.querySelector('.card .row .col-lg-5'));
+  for (const asset of ['/assets/bootstrap.min.css', '/assets/viewer.css', '/assets/updates-upload.js']) {
+    const assetUrl = `${url}/actualizaciones/android${asset}`;
+    assert.equal((await globalThis.fetch(assetUrl)).status, 401);
+    const response = await fetch(assetUrl);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type'), asset.endsWith('.js') ? /javascript/ : /css/);
+    assert.ok((await response.text()).length > 0);
+  }
+  assert.equal(dom.window.document.querySelector('form').enctype, "multipart/form-data");
+  assert.ok(dom.window.document.querySelector('input[name="apk"]'));
+  assert.ok(dom.window.document.querySelector('input[name="json"]'));
+  dom.window.close();
+  for (let i = 0; i < 2; i++) {
+    const result = await fetch(endpoint, { method: "POST", body: form() });
+    assert.equal(result.status, 200);
+    assert.deepEqual(await result.json(), { ok: true, data: { apk: "app-debug.apk", json: "output-metadata.json" } });
+  }
+  assert.equal(await (await fetch(`${url}/actualizaciones/android/app-debug.apk`)).text(), "NEW APK");
+  const original = await (await fetch(`${url}/actualizaciones/android/output-metadata.json`)).text();
+  for (const data of [form("bad.exe"), form(".hidden.apk"), form("app-debug.apk", "invalid"), form("app-debug.apk", "[]"), new FormData()]) {
+    assert.equal((await fetch(endpoint, { method: "POST", body: data })).status, 400);
+  }
+  const duplicate = form(); duplicate.append("apk", new Blob(["OTHER"]), "other.apk");
+  assert.equal((await fetch(endpoint, { method: "POST", body: duplicate })).status, 400);
+  assert.equal((await fetch(endpoint, { method: "POST", body: "text" })).status, 415);
+  assert.equal((await fetch(endpoint, { method: "POST", headers: { "Content-Type": "multipart/form-data; boundary=broken" }, body: "broken" })).status, 400);
+  assert.equal((await fetch(`${url}/actualizaciones/electron/upload`, { method: "POST", body: form() })).status, 405);
+  assert.equal(await (await fetch(`${url}/actualizaciones/android/output-metadata.json`)).text(), original);
+  const { readdir } = await import("node:fs/promises");
+  assert.equal((await readdir(path.join(baseDir, "android"))).some(name => name.startsWith(".upload-")), false);
 });

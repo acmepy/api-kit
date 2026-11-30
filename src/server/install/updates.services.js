@@ -3,6 +3,9 @@ import { realpath, readdir } from "node:fs/promises";
 import express from "express";
 import { ConfigError } from "../errors/config-error.js";
 import { normalizeMountPath } from "../utils/normalize.js";
+import { uploadUpdate } from "./update-upload.js";
+import { renderUpdateUpload, renderUpdateIndex, uploadScript } from "./update-pages.js";
+import { stylesheet, bootstrapStylesheet } from "../../log-viewer/page.js";
 
 export function normalizeUpdateMounts(updates, baseDir) {
   if (updates == null || updates === false) return [];
@@ -16,8 +19,9 @@ export function normalizeUpdateMounts(updates, baseDir) {
     if (/[?#\\:*()[\]{}%]/.test(mountPath) || mountPath.split("/").some(part => part === "." || part === "..")) throw new ConfigError("updates.mountPath debe ser una ruta literal");
     if (paths.has(mountPath)) throw new ConfigError(`Montaje de updates repetido: ${mountPath}`);
     if (mount.index !== undefined && typeof mount.index !== "boolean") throw new ConfigError("updates.index debe ser booleano");
+    if (mount.upload !== undefined && typeof mount.upload !== "boolean") throw new ConfigError("updates.upload debe ser booleano");
     paths.add(mountPath);
-    return { mountPath, root: path.resolve(baseDir, mount.root), index: mount.index === true };
+    return { mountPath, root: path.resolve(baseDir, mount.root), index: mount.index === true, upload: mount.upload === true };
   }).sort((a, b) => b.mountPath.length - a.mountPath.length);
 }
 
@@ -25,6 +29,16 @@ export function installUpdateRoutes(router, mounts, authorize) {
   for (const mount of mounts) {
     const files = express.static(mount.root, { index: false, redirect: false, dotfiles: "ignore", fallthrough: false });
     router.use(mount.mountPath, authorize({ auth: { required: true } }), async (req, res, next) => {
+      if (["GET", "HEAD"].includes(req.method)) {
+        if (req.path === "/assets/bootstrap.min.css") return res.type("css").send(bootstrapStylesheet);
+        if (req.path === "/assets/viewer.css") return res.type("css").send(stylesheet);
+        if (mount.upload && req.path === "/assets/updates-upload.js") return res.type("js").send(uploadScript);
+      }
+      if (mount.upload && ["/upload", "/upload/"].includes(req.path)) {
+        if (["GET", "HEAD"].includes(req.method)) return res.set("Cache-Control", "no-store").type("html").send(renderUpdateUpload(req.baseUrl));
+        if (req.method === "POST") return uploadUpdate(req, res, mount);
+        return res.set("Allow", "GET, HEAD, POST").sendStatus(405);
+      }
       if (!["GET", "HEAD"].includes(req.method)) return res.set("Allow", "GET, HEAD").sendStatus(405);
       let decoded;
       try { decoded = decodeURIComponent(req.path); }
@@ -43,7 +57,7 @@ export function installUpdateRoutes(router, mounts, authorize) {
           if (entries) {
             const base = `${req.baseUrl}${req.path.replace(/\/?$/, "/")}`;
             res.set("Cache-Control", "no-store");
-            return res.type("html").send(directoryIndex(base, entries));
+            return res.type("html").send(directoryIndex(base, entries, mount.upload && relative === "", req.baseUrl));
           }
         }
         return files(req, res, next);
@@ -55,13 +69,13 @@ export function installUpdateRoutes(router, mounts, authorize) {
   }
 }
 
-function directoryIndex(base, entries) {
+function directoryIndex(base, entries, upload, mountBase) {
   const escape = value => String(value).replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
   const links = entries.filter(entry => !entry.name.startsWith(".") && (entry.isFile() || entry.isDirectory()))
     .sort((a, b) => a.name.localeCompare(b.name))
     .map(entry => {
       const suffix = entry.isDirectory() ? "/" : "";
-      return `<li><a href="${escape(base + encodeURIComponent(entry.name) + suffix)}">${escape(entry.name + suffix)}</a></li>`;
+      return `<li class="list-group-item"><a class="text-break" href="${escape(base + encodeURIComponent(entry.name) + suffix)}">${escape(entry.name + suffix)}</a></li>`;
     }).join("\n");
-  return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Actualizaciones</title></head><body><h1>Actualizaciones</h1><ul>${links}</ul></body></html>`;
+  return renderUpdateIndex(links, upload ? `<a class="btn btn-outline-success btn-sm" href="${escape(base + "upload")}">Subir APK y metadata</a>` : "", mountBase);
 }

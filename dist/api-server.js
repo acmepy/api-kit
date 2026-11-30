@@ -1,6 +1,6 @@
 import path from 'node:path';
 import express from 'express';
-import { access, realpath, readdir, readFile, open, stat } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, writeFile, rename, unlink, rmdir, realpath, readdir, readFile, open, stat } from 'node:fs/promises';
 import { EventEmitter } from 'node:events';
 import { pathToFileURL } from 'node:url';
 import yep from 'yep';
@@ -1482,15 +1482,15 @@ function lastUpdateAt() {
   return dayjs().format("YYYY-MM-DDTHH:mm:ss.SSSZ");
 }
 
-const assets$1 = new URL("./assets/", import.meta.url);
-const page = readFileSync(new URL("import-page.html", assets$1), "utf8");
-const importStylesheet = readFileSync(new URL("import-page.css", assets$1), "utf8");
-const escape$1 = value => String(value).replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+const assets$2 = new URL("./assets/", import.meta.url);
+const page = readFileSync(new URL("import-page.html", assets$2), "utf8");
+const importStylesheet = readFileSync(new URL("import-page.css", assets$2), "utf8");
+const escape$2 = value => String(value).replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 
 function renderImportPage(config) {
-  return page.replaceAll("{{title}}", () => escape$1(config.description || config.name))
-    .replaceAll("{{importUrl}}", () => escape$1(config.basePath + config.endpoints.import.path))
-    .replaceAll("{{templateUrl}}", () => escape$1(config.basePath + config.endpoints.importTemplate.path));
+  return page.replaceAll("{{title}}", () => escape$2(config.description || config.name))
+    .replaceAll("{{importUrl}}", () => escape$2(config.basePath + config.endpoints.import.path))
+    .replaceAll("{{templateUrl}}", () => escape$2(config.basePath + config.endpoints.importTemplate.path));
 }
 
 function importBrowser() {
@@ -3449,6 +3449,75 @@ function escapeRegExp(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+async function uploadUpdate(req, res, mount) {
+  const fail = (status, message) => res.status(status).json({ ok: false, message });
+  if (!/^multipart\/form-data\s*;/i.test(req.headers["content-type"] || "")) return fail(415, "Se requiere multipart/form-data");
+  const limit = 100 * 1024 * 1024;
+  if (Number(req.headers["content-length"]) > limit) return fail(413, "La subida supera 100 MiB");
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) return fail(413, "La subida supera 100 MiB");
+    chunks.push(chunk);
+  }
+  let form;
+  try {
+    form = await new Request("http://localhost/upload", { method: "POST", headers: { "Content-Type": req.headers["content-type"] }, body: Buffer.concat(chunks) }).formData();
+  } catch { return fail(400, "Formulario multipart inválido"); }
+  const apk = form.get("apk");
+  const json = form.get("json");
+  if ([...form.keys()].length !== 2 || !apk || !json || typeof apk === "string" || typeof json === "string") return fail(400, "Se requiere un APK y un JSON, en los campos apk y json");
+  for (const [file, extension] of [[apk, ".apk"], [json, ".json"]]) {
+    if (!file.size || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(file.name) || path.extname(file.name).toLowerCase() !== extension) return fail(400, "Nombre o extensión de archivo inválido");
+  }
+  try {
+    const metadata = JSON.parse(await json.text());
+    if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return fail(400, "La metadata debe ser un objeto JSON");
+  } catch { return fail(400, "Metadata JSON inválida"); }
+  await mkdir(mount.root, { recursive: true });
+  const staging = await mkdtemp(path.join(mount.root, ".upload-"));
+  try {
+    for (const file of [apk, json]) await writeFile(path.join(staging, file.name), Buffer.from(await file.arrayBuffer()));
+    // Publicar la metadata al final, después de completar la escritura del APK.
+    for (const file of [apk, json]) await rename(path.join(staging, file.name), path.join(mount.root, file.name));
+  } finally {
+    for (const file of [apk, json]) await unlink(path.join(staging, file.name)).catch(error => { if (error.code !== "ENOENT") throw error; });
+    await rmdir(staging);
+  }
+  return res.json({ ok: true, data: { apk: apk.name, json: json.name } });
+}
+
+const assets$1 = new URL("./assets/", import.meta.url);
+const uploadPage = readFileSync(new URL("updates-upload.html", assets$1), "utf8");
+const uploadScript = readFileSync(new URL("updates-upload.js", assets$1), "utf8");
+const indexPage = readFileSync(new URL("updates-index.html", assets$1), "utf8");
+
+const escape$1 = value => String(value).replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+
+function renderUpdateUpload(base) {
+  return uploadPage.replaceAll("{{base}}", () => escape$1(base));
+}
+
+function renderUpdateIndex(files, uploadLink, base) {
+  return indexPage.replaceAll("{{base}}", () => escape$1(base)).replace("{{uploadLink}}", () => uploadLink).replace("{{files}}", () => files);
+}
+
+const escape = value => String(value).replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+
+const assets = new URL("./assets/", import.meta.url);
+const pages = {
+  files: readFileSync(new URL("log-index.html", assets), "utf8"),
+  view: readFileSync(new URL("log-view.html", assets), "utf8"),
+};
+
+function renderPage(base, page) {
+  return pages[page].replaceAll("{{base}}", () => escape(base));
+}
+
+const stylesheet = readFileSync(new URL("viewer.css", assets), "utf8");
+const bootstrapStylesheet = readFileSync(new URL("bootstrap.min.css", assets), "utf8");
+
 function normalizeUpdateMounts(updates, baseDir) {
   if (updates == null || updates === false) return [];
   if (typeof updates !== "object" || Array.isArray(updates) || (updates.enabled !== undefined && typeof updates.enabled !== "boolean")) throw new ConfigError("updates debe ser un objeto con enabled booleano");
@@ -3461,8 +3530,9 @@ function normalizeUpdateMounts(updates, baseDir) {
     if (/[?#\\:*()[\]{}%]/.test(mountPath) || mountPath.split("/").some(part => part === "." || part === "..")) throw new ConfigError("updates.mountPath debe ser una ruta literal");
     if (paths.has(mountPath)) throw new ConfigError(`Montaje de updates repetido: ${mountPath}`);
     if (mount.index !== undefined && typeof mount.index !== "boolean") throw new ConfigError("updates.index debe ser booleano");
+    if (mount.upload !== undefined && typeof mount.upload !== "boolean") throw new ConfigError("updates.upload debe ser booleano");
     paths.add(mountPath);
-    return { mountPath, root: path.resolve(baseDir, mount.root), index: mount.index === true };
+    return { mountPath, root: path.resolve(baseDir, mount.root), index: mount.index === true, upload: mount.upload === true };
   }).sort((a, b) => b.mountPath.length - a.mountPath.length);
 }
 
@@ -3470,6 +3540,16 @@ function installUpdateRoutes(router, mounts, authorize) {
   for (const mount of mounts) {
     const files = express.static(mount.root, { index: false, redirect: false, dotfiles: "ignore", fallthrough: false });
     router.use(mount.mountPath, authorize({ auth: { required: true } }), async (req, res, next) => {
+      if (["GET", "HEAD"].includes(req.method)) {
+        if (req.path === "/assets/bootstrap.min.css") return res.type("css").send(bootstrapStylesheet);
+        if (req.path === "/assets/viewer.css") return res.type("css").send(stylesheet);
+        if (mount.upload && req.path === "/assets/updates-upload.js") return res.type("js").send(uploadScript);
+      }
+      if (mount.upload && ["/upload", "/upload/"].includes(req.path)) {
+        if (["GET", "HEAD"].includes(req.method)) return res.set("Cache-Control", "no-store").type("html").send(renderUpdateUpload(req.baseUrl));
+        if (req.method === "POST") return uploadUpdate(req, res, mount);
+        return res.set("Allow", "GET, HEAD, POST").sendStatus(405);
+      }
       if (!["GET", "HEAD"].includes(req.method)) return res.set("Allow", "GET, HEAD").sendStatus(405);
       let decoded;
       try { decoded = decodeURIComponent(req.path); }
@@ -3488,7 +3568,7 @@ function installUpdateRoutes(router, mounts, authorize) {
           if (entries) {
             const base = `${req.baseUrl}${req.path.replace(/\/?$/, "/")}`;
             res.set("Cache-Control", "no-store");
-            return res.type("html").send(directoryIndex(base, entries));
+            return res.type("html").send(directoryIndex(base, entries, mount.upload && relative === "", req.baseUrl));
           }
         }
         return files(req, res, next);
@@ -3500,15 +3580,15 @@ function installUpdateRoutes(router, mounts, authorize) {
   }
 }
 
-function directoryIndex(base, entries) {
+function directoryIndex(base, entries, upload, mountBase) {
   const escape = value => String(value).replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
   const links = entries.filter(entry => !entry.name.startsWith(".") && (entry.isFile() || entry.isDirectory()))
     .sort((a, b) => a.name.localeCompare(b.name))
     .map(entry => {
       const suffix = entry.isDirectory() ? "/" : "";
-      return `<li><a href="${escape(base + encodeURIComponent(entry.name) + suffix)}">${escape(entry.name + suffix)}</a></li>`;
+      return `<li class="list-group-item"><a class="text-break" href="${escape(base + encodeURIComponent(entry.name) + suffix)}">${escape(entry.name + suffix)}</a></li>`;
     }).join("\n");
-  return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Actualizaciones</title></head><body><h1>Actualizaciones</h1><ul>${links}</ul></body></html>`;
+  return renderUpdateIndex(links, upload ? `<a class="btn btn-outline-success btn-sm" href="${escape(base + "upload")}">Subir APK y metadata</a>` : "", mountBase);
 }
 
 function installWelcomeRoute({ mainRouter, routeRegistry, config, packageInfo }) {
@@ -3871,21 +3951,6 @@ function createLogReader({ directory, parseLine = parseLogLine } = {}) {
   return { files, entries };
 }
 
-const escape = value => String(value).replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
-
-const assets = new URL("./assets/", import.meta.url);
-const pages = {
-  files: readFileSync(new URL("log-index.html", assets), "utf8"),
-  view: readFileSync(new URL("log-view.html", assets), "utf8"),
-};
-
-function renderPage(base, page) {
-  return pages[page].replaceAll("{{base}}", () => escape(base));
-}
-
-const stylesheet = readFileSync(new URL("viewer.css", assets), "utf8");
-const bootstrapStylesheet = readFileSync(new URL("bootstrap.min.css", assets), "utf8");
-
 function viewerBrowser() {
   const base = document.body.dataset.base;
   const page = document.body.dataset.page;
@@ -4125,7 +4190,7 @@ function viewerBrowser() {
   entries();
 }
 
-const version = "1.6.7";
+const version = "1.6.8";
 
 /** Standalone Express router: the host chooses its mount point and authorization. */
 function createLogViewer(options = {}) {

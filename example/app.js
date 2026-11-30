@@ -13,6 +13,7 @@ async function main() {
   const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const dataDir = path.join(rootDir, "example/data");
   await fs.mkdir(dataDir, { recursive: true });
+  await fs.mkdir(path.join(dataDir, "installers/android"), { recursive: true });
 
   const adapter = createAdapter({ dataDir });
   const seq = new Seq({ adapter, logging: logger, getContext });
@@ -20,7 +21,17 @@ async function main() {
 
   const api = await createApi({
     seq,
+    baseDir: rootDir,
     basePath: "/api",
+    updates: {
+      enabled: true,
+      mounts: [{
+        mountPath: "/installers/android",
+        root: "./example/data/installers/android",
+        index: true,
+        upload: true,
+      }],
+    },
     modules: "./example/modules.js",
     auth: {
       adapter: iamAdapter,
@@ -49,6 +60,7 @@ async function main() {
     console.log(`[api] basic example running on http://localhost:${port}/basic`);
   console.log(`[api] client example running on http://localhost:${port}/client`);
   console.log(`[api] Vue example running on http://localhost:${port}/vue`);
+  console.log(`[api] Android installers running on http://localhost:${port}/installers/android/`);
   });
 }
 

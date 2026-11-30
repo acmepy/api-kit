@@ -89,7 +89,7 @@ const api = await createApi({
   updates: {
     enabled: true,
     mounts: [
-      { mountPath: "/actualizaciones/android", root: "./data/actualizaciones/android", index: true },
+      { mountPath: "/actualizaciones/android", root: "./data/actualizaciones/android", index: true, upload: true },
       { mountPath: "/actualizaciones/electron", root: "./data/actualizaciones/electron", index: true },
     ],
   },
@@ -99,6 +99,14 @@ const api = await createApi({
 `root` se resuelve respecto de `baseDir`. `mountPath` es independiente de `basePath`: por ejemplo, un APK se descarga desde `/actualizaciones/android/app.apk`. Se admiten GET, HEAD y descargas parciales. Con `index: true`, cada directorio muestra un listado de archivos y subdirectorios; por defecto no hay listado. Las rutas no tienen fallback de SPA.
 
 Todos los montajes requieren autenticacion mediante las estrategias configuradas en `auth` (por ejemplo, Bearer o Basic), tanto para listar como para descargar archivos. No requieren permisos adicionales de recursos. Sin credenciales validas, o sin `auth` configurado, responden `401`. Los enlaces del indice no incluyen tokens: un cliente Bearer debe enviar el encabezado `Authorization` en cada descarga; con Basic, el navegador puede reutilizar las credenciales. Este modulo solo sirve archivos; no interpreta versiones ni protocolos de actualizacion.
+
+Con `upload: true`, `GET /actualizaciones/android/upload` muestra el formulario y `POST` en esa misma URL recibe `multipart/form-data` con exactamente dos archivos: `apk` y `json`. La subida tambien requiere autenticacion, sin permisos adicionales. Por defecto esta deshabilitada. El formulario usa las credenciales Basic del navegador; para Bearer se envia `Authorization` desde el cliente que realiza la peticion.
+
+Las paginas estan incluidas en el paquete: `src/server/install/assets/updates-index.html` y `updates-upload.html`, copiadas a `dist/assets` al compilar. El indice de descarga se sirve en el montaje con `index: true` y el formulario en `/upload` con `upload: true`. No es necesario copiar HTML al directorio de los APK ni utilizar los archivos de `example/installers`.
+
+Ambas paginas comparten Bootstrap local y la hoja de estilos del visor de logs: tema oscuro, colores, tipografia compacta y cards. Los CSS y el script del formulario se sirven bajo `<mountPath>/assets`, tambien con autenticacion y sin depender de un CDN.
+
+Se admiten hasta 100 MiB por peticion. Se validan extensiones `.apk`/`.json`, nombres simples y metadata JSON de tipo objeto antes de escribir archivos. No se verifica la firma ni el contenido binario del APK. Los archivos conservan su nombre y reemplazan los existentes: por ejemplo, `app-debug.apk` y `output-metadata.json`. Primero se escriben ambos en un directorio temporal y luego se publica el APK seguido del JSON. La publicacion de ambos archivos no constituye una transaccion atomica. Responde `{ ok: true, data: { apk: "app-debug.apk", json: "output-metadata.json" } }`.
 
 ## Visor de logs
 

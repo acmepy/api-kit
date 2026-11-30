@@ -68,7 +68,7 @@ function createBundle(input, outputName, declaration, shouldMinify = false) {
       packageVersion(),
       declarationFile(`types/${declaration}`, declaration),
       ...(["src/server/index.js", "src/log-viewer/index.js"].includes(input) ? [logViewerAssets()] : []),
-      ...(input === "src/server/index.js" ? [importAssets()] : []),
+      ...(input === "src/server/index.js" ? [importAssets(), updateAssets()] : []),
       ...(shouldMinify ? [terser()] : []),
     ],
     output: {
@@ -93,6 +93,12 @@ function logViewerAssets() {
 function importAssets() {
   return { name: "import-assets", generateBundle() {
     for (const name of readdirSync("src/server/import/assets")) this.emitFile({ type: "asset", fileName: `assets/${name}`, source: readFileSync(`src/server/import/assets/${name}`) });
+  } };
+}
+
+function updateAssets() {
+  return { name: "update-assets", generateBundle() {
+    for (const name of readdirSync("src/server/install/assets")) this.emitFile({ type: "asset", fileName: `assets/${name}`, source: readFileSync(`src/server/install/assets/${name}`) });
   } };
 }
 

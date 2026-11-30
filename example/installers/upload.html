@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Subir instaladores</title></head>
+<body><h2>Subir archivos de instalación</h2>
+<form id="uploadForm" method="post" enctype="multipart/form-data">
+<div><label>Archivo APK: <input type="file" name="apk" accept=".apk" required></label></div>
+<div><label>Metadata JSON: <input type="file" name="json" accept=".json" required></label></div>
+<button type="submit">Subir</button></form><pre id="result"></pre>
+<script>
+document.getElementById('uploadForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const result = document.getElementById('result');
+  const button = event.target.querySelector('button');
+  button.disabled = true;
+  try {
+    const response = await fetch(location.pathname.replace(/\/$/, ''), { method: 'POST', body: new FormData(event.target) });
+    result.textContent = JSON.stringify(await response.json(), null, 2);
+  } catch (error) { result.textContent = error.message; }
+  finally { button.disabled = false; }
+});
+</script></body></html>
