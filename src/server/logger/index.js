@@ -1,6 +1,12 @@
 import { getContext } from "../context/request-context.js";
 
 let _logging = false;
+const requestStarts = new WeakMap();
+
+function requestDuration(req) {
+  const start = requestStarts.get(req);
+  return start === undefined ? undefined : Number((Number(process.hrtime.bigint() - start) / 1e6).toFixed(2));
+}
 
 export function setLogging(logging) {
   _logging = logging;
@@ -30,16 +36,15 @@ export function log(level, path, ...args) {
 }
 
 export function requestLogger(req, res, next) {
-  const start = process.hrtime.bigint();
-  const ip = req.ip || req.socket?.remoteAddress || "";
+  requestStarts.set(req, process.hrtime.bigint());
   const userAgent = req.headers["user-agent"] || "";
 
   res.on("finish", () => {
     const ctx = getContext();
     const txId = ctx?.txId || req.headers["x-transaction-id"] || "";
-    const durationMs = Number(process.hrtime.bigint() - start) / 1e6;
+    const ip = req.ip || req.socket?.remoteAddress || "";
     log("info", "request", { txId, ip, method: req.method, path: req.originalUrl,
-      status: res.statusCode, durationMs: Number(durationMs.toFixed(2)),
+      status: res.statusCode, durationMs: requestDuration(req),
       contentLength: Number(res.getHeader("content-length") || 0), userAgent });
   });
 
@@ -48,7 +53,7 @@ export function requestLogger(req, res, next) {
 
 export function errorLogger(err, req, { txId, status, code, errors }) {
   log(status >= 500 ? "error" : "warn", "http.error", {
-    txId, status, method: req.method, path: req.originalUrl || req.url,
+    txId, status, method: req.method, path: req.originalUrl || req.url, durationMs: requestDuration(req),
     error: { name: err.name || err.constructor?.name || "Error", message: err.message, code,
       errors, ...(err.details && { details: err.details }), ...(status >= 500 && err.stack && { stack: err.stack }) },
   });

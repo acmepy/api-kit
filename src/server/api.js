@@ -129,9 +129,9 @@ export async function createApi(conf = {}) {
   const openapi = normalizeOpenApiConfig(config.openapi);
   const postman = normalizePostmanConfig(config.postman, openapi);
 
-  await installHttpMiddleware(mainRouter, config);
   mainRouter.use(runWithContext);
   mainRouter.use(requestLogger);
+  await installHttpMiddleware(mainRouter, config);
 
   installWelcomeRoute({ mainRouter, routeRegistry, config, packageInfo });
   installPingRoute({ mainRouter, routeRegistry, config });

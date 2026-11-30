@@ -727,6 +727,8 @@ describe("http middleware", () => {
       assert.match(warnings[0][1], /^[0-9a-f-]{36}$/i);
       const first = JSON.parse(warnings[0][2]);
       assert.equal(first.type, "http.error");
+      assert.equal(typeof first.durationMs, "number");
+      assert.ok(first.durationMs >= 0);
       assert.equal(first.error.name, "NotFoundError");
       assert.equal(first.status, 404);
       assert.equal(first.error.code, "NOT_FOUND");
@@ -746,6 +748,8 @@ describe("http middleware", () => {
       assert.match(errors[0][1], /^[0-9a-f-]{36}$/i);
       const failure = JSON.parse(errors[0][2]);
       assert.equal(failure.type, "http.error");
+      assert.equal(typeof failure.durationMs, "number");
+      assert.ok(failure.durationMs >= 0);
       assert.equal(failure.error.name, "Error");
       assert.equal(failure.error.message, "Boom");
       assert.equal(failure.status, 500);
