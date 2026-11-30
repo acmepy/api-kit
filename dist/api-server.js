@@ -7,6 +7,7 @@ import yep from 'yep';
 import { Model, DataTypes, Op } from 'seq';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
+import { isIP } from 'node:net';
 import dayjs from 'dayjs';
 import fs, { readFileSync } from 'node:fs';
 import os from 'node:os';
@@ -68,6 +69,15 @@ async function fileExists(filePath) {
   }
 }
 
+function normalizeIp(ip = "") {
+  const mapped = /^::ffff:(.+)$/i.exec(ip);
+  return mapped && isIP(mapped[1]) === 4 ? mapped[1] : ip;
+}
+
+function clientIp(req) {
+  return normalizeIp(req.ip || req.socket?.remoteAddress || "");
+}
+
 const storage = new AsyncLocalStorage();
 
 function runWithContext(req, res, next) {
@@ -75,7 +85,7 @@ function runWithContext(req, res, next) {
   const context = {
     txId,
     audit: {
-      clientIp: req.ip || req.socket?.remoteAddress || "",
+      clientIp: clientIp(req),
       userId: req.user?.id || null,
     },
     baseUrl: `${req.protocol}://${req.get("host")}${req.originalUrl}`
@@ -2763,7 +2773,7 @@ function requestLogger(req, res, next) {
   res.on("finish", () => {
     const ctx = getContext();
     const txId = ctx?.txId || req.headers["x-transaction-id"] || "";
-    const ip = req.ip || req.socket?.remoteAddress || "";
+    const ip = clientIp(req);
     log("info", "request", { txId, ip, method: req.method, path: req.originalUrl,
       status: res.statusCode, durationMs: requestDuration(req),
       contentLength: Number(res.getHeader("content-length") || 0), userAgent });
@@ -2908,7 +2918,7 @@ function installAuditSseRoute({ mainRouter, routeRegistry, modules, models, conf
     serviceMethod: "sse",
     summary: "Cambios en vivo",
     handler: ({ config, modules, authContext, AuditModel }) => async (req, res) => {
-      const [ip, session, userAgent] = [req.ip || req.socket?.remoteAddress || "", req.session?.id || "no-session", req.headers["user-agent"] || ""];
+      const [ip, session, userAgent] = [clientIp(req), req.session?.id || "no-session", req.headers["user-agent"] || ""];
       const expiresAt = await bearerTokenExpiresAt(req, authContext);
       const client = {id: ++nextClientId, req, res, sessionId: req.session?.id, tenantId: req.session?.tenantId, connectedAt: new Date().toISOString(), expiresAt: expiresAt ? new Date(expiresAt).toISOString() : null, heartbeat: null, expirationTimer: null, closed: false};
       clients.set(client.id, client);
@@ -3111,7 +3121,7 @@ async function writeAudit(AuditModel, auditConfig, moduleConfig, action, model, 
   const auditRow = await AuditModel.create(
     {
       txId: ctx.txId || "",
-      clientIp: audit.clientIp || audit.ip || "",
+      clientIp: normalizeIp(audit.clientIp || audit.ip || ""),
       userId: audit.userId || audit.usuarioId || null,
       tableName,
       rowId: rowId(model, moduleConfig) || rowIdFromWhere(oldData),
@@ -3621,7 +3631,7 @@ function installUpdateRoutes(router, mounts, authorize, routeRegistry, strategie
 function traceApkDownload(req, res, mount) {
   const started = process.hrtime.bigint();
   const context = { txId: getContext()?.txId, mountPath: mount.mountPath, file: req.path,
-    method: req.method, ip: req.ip, range: req.headers.range || null, ifRange: req.headers["if-range"] || null };
+    method: req.method, ip: clientIp(req), range: req.headers.range || null, ifRange: req.headers["if-range"] || null };
   log("info", "updates.download", { ...context, event: "start" });
   let finished = false;
   const finish = (event, error) => {
@@ -4248,7 +4258,7 @@ function viewerBrowser() {
   entries();
 }
 
-const version = "1.7.2";
+const version = "1.7.3";
 
 /** Standalone Express router: the host chooses its mount point and authorization. */
 function createLogViewer(options = {}) {

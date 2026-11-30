@@ -1,6 +1,7 @@
 import { Op } from "seq";
 import dayjs from "dayjs";
 import { parseUrlDateTime } from "../../date-time.js";
+import { clientIp, normalizeIp } from "../utils/client-ip.js";
 import { verifyJwt } from "iam/express";
 import { getContext } from "../context/request-context.js";
 import { ValidationError } from "../errors/validation-error.js";
@@ -138,7 +139,7 @@ export function installAuditSseRoute({ mainRouter, routeRegistry, modules, model
     serviceMethod: "sse",
     summary: "Cambios en vivo",
     handler: ({ config, modules, authContext, AuditModel }) => async (req, res) => {
-      const [ip, session, userAgent] = [req.ip || req.socket?.remoteAddress || "", req.session?.id || "no-session", req.headers["user-agent"] || ""];
+      const [ip, session, userAgent] = [clientIp(req), req.session?.id || "no-session", req.headers["user-agent"] || ""];
       const expiresAt = await bearerTokenExpiresAt(req, authContext);
       const client = {id: ++nextClientId, req, res, sessionId: req.session?.id, tenantId: req.session?.tenantId, connectedAt: new Date().toISOString(), expiresAt: expiresAt ? new Date(expiresAt).toISOString() : null, heartbeat: null, expirationTimer: null, closed: false};
       clients.set(client.id, client);
@@ -341,7 +342,7 @@ async function writeAudit(AuditModel, auditConfig, moduleConfig, action, model, 
   const auditRow = await AuditModel.create(
     {
       txId: ctx.txId || "",
-      clientIp: audit.clientIp || audit.ip || "",
+      clientIp: normalizeIp(audit.clientIp || audit.ip || ""),
       userId: audit.userId || audit.usuarioId || null,
       tableName,
       rowId: rowId(model, moduleConfig) || rowIdFromWhere(oldData),

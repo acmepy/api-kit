@@ -8,6 +8,7 @@ import { renderUpdateUpload, renderUpdateIndex, uploadScript } from "./update-pa
 import { stylesheet, bootstrapStylesheet } from "../../log-viewer/page.js";
 import { log } from "../logger/index.js";
 import { getContext } from "../context/request-context.js";
+import { clientIp } from "../utils/client-ip.js";
 
 export function normalizeUpdateMounts(updates, baseDir) {
   if (updates == null || updates === false) return [];
@@ -95,7 +96,7 @@ export function installUpdateRoutes(router, mounts, authorize, routeRegistry, st
 function traceApkDownload(req, res, mount) {
   const started = process.hrtime.bigint();
   const context = { txId: getContext()?.txId, mountPath: mount.mountPath, file: req.path,
-    method: req.method, ip: req.ip, range: req.headers.range || null, ifRange: req.headers["if-range"] || null };
+    method: req.method, ip: clientIp(req), range: req.headers.range || null, ifRange: req.headers["if-range"] || null };
   log("info", "updates.download", { ...context, event: "start" });
   let finished = false;
   const finish = (event, error) => {

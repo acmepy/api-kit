@@ -1,4 +1,5 @@
 import { getContext } from "../context/request-context.js";
+import { clientIp } from "../utils/client-ip.js";
 
 let _logging = false;
 const requestStarts = new WeakMap();
@@ -42,7 +43,7 @@ export function requestLogger(req, res, next) {
   res.on("finish", () => {
     const ctx = getContext();
     const txId = ctx?.txId || req.headers["x-transaction-id"] || "";
-    const ip = req.ip || req.socket?.remoteAddress || "";
+    const ip = clientIp(req);
     log("info", "request", { txId, ip, method: req.method, path: req.originalUrl,
       status: res.statusCode, durationMs: requestDuration(req),
       contentLength: Number(res.getHeader("content-length") || 0), userAgent });
