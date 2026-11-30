@@ -239,20 +239,48 @@ export class ApiClient {
     const mount = await this.#androidUpdate(mountPath);
     const token = await this.token();
     if (!token) throw new ApiClientError("Sesion local requerida", { status: 401 });
+    const url = this.#updateUrl(mount.operations.download?.path);
+    const downloadId = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    const started = performance.now();
+    let lastProgress = null;
+    let lastProgressLog = -Infinity;
+    let active = true;
+    const errorDetails = error => Object.fromEntries(["name", "message", "code", "status", "stack"].filter(key => error?.[key] !== undefined)
+      .map(key => [key, typeof error[key] === "string" ? error[key].replaceAll(token, "[REDACTED]") : error[key]]));
+    const debug = (event, details = {}) => {
+      try { this.#log("android.download", event, { downloadId, mountPath: mount.mountPath, path: new URL(url).pathname,
+        durationMs: Math.round(performance.now() - started), ...details }); } catch { /* Logging must not interrupt a native download. */ }
+    };
+    debug("start", { timeoutMs: 120_000 });
     let timer;
     try {
-      return await Promise.race([
+      const result = await Promise.race([
         new Promise((_, reject) => {
           timer = setTimeout(() => {
+            debug("timeout", { lastProgress });
             reject(new ApiClientError("La descarga del APK superó los 2 minutos", {
               response: { ok: false, code: "DOWNLOAD_TIMEOUT" },
             }));
-            Promise.resolve().then(() => updater.stop()).catch(() => {});
+            Promise.resolve().then(() => { debug("stop.start"); return updater.stop(); })
+              .then(() => debug("stop.complete"), error => debug("stop.error", { error: errorDetails(error) }));
           }, 120_000);
         }),
-        updater.download(this.#updateUrl(mount.operations.download?.path), { ...downloadOptions, authorization: `Bearer ${token}` }),
+        updater.download(url, { ...downloadOptions, authorization: `Bearer ${token}`, onDownloadProgress: event => {
+          if (!active) return;
+          lastProgress = Object.fromEntries(["progress", "bytes", "bytesReceived", "bytesWritten"].filter(key => Number.isFinite(event?.[key])).map(key => [key, event[key]]));
+          if (performance.now() - lastProgressLog >= 1000 || event?.progress === 100) {
+            lastProgressLog = performance.now();
+            debug("progress", lastProgress);
+          }
+          downloadOptions.onDownloadProgress?.(event);
+        } }),
       ]);
-    } finally { clearTimeout(timer); }
+      debug("complete", { lastProgress });
+      return result;
+    } catch (error) {
+      debug("error", { error: errorDetails(error), lastProgress });
+      throw error;
+    } finally { active = false; clearTimeout(timer); }
   }
 
   async updateUserOptions(options) {

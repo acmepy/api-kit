@@ -42,6 +42,44 @@ const mounts = [
   { mountPath: "/actualizaciones/electron", root: "./electron", index: false },
 ];
 
+it("logs APK ranges, failures and interrupted transfers with transaction IDs and without credentials", { timeout: 10_000 }, async t => {
+  const events = [];
+  let interrupted;
+  const interruption = new Promise(resolve => { interrupted = resolve; });
+  const { url, baseDir } = await fixture(t, { enabled: true, mounts }, undefined, {
+    logging: (_source, level, ...args) => {
+      const event = JSON.parse(args.at(-1));
+      if (event.type !== "updates.download") return;
+      events.push({ level, ...event });
+      if (event.event === "interrupted") interrupted(event);
+    },
+  });
+  const response = await fetch(`${url}/actualizaciones/android/app.apk`, { headers: { Range: "bytes=0-2", "X-Transaction-Id": "range-test" } });
+  assert.equal(await response.text(), "AND");
+  const complete = events.find(entry => entry.txId === "range-test" && entry.event === "complete");
+  assert.equal(complete.status, 206);
+  assert.equal(complete.range, "bytes=0-2");
+  assert.equal(complete.contentRange, "bytes 0-2/7");
+  assert.equal(complete.contentLength, 3);
+  assert.ok(complete.durationMs >= 0);
+  assert.equal((await globalThis.fetch(`${url}/actualizaciones/android/app.apk`)).status, 401);
+  assert.ok(events.some(entry => entry.event === "failed" && entry.status === 401));
+  assert.equal((await fetch(`${url}/actualizaciones/android/missing.apk`)).status, 404);
+  assert.ok(events.some(entry => entry.event === "failed" && entry.status === 404));
+  await writeFile(path.join(baseDir, "android/large.apk"), new Uint8Array(16 * 1024 * 1024));
+  await new Promise((resolve, reject) => {
+    const req = http.get(`${url}/actualizaciones/android/large.apk`, { headers: {
+      Authorization: `Basic ${Buffer.from("admin:1234").toString("base64")}`, "X-Transaction-Id": "interrupt-test",
+    } }, res => { res.once("data", () => { res.destroy(); resolve(); }); });
+    req.on("error", reject);
+  });
+  const aborted = await interruption;
+  assert.equal(aborted.txId, "interrupt-test");
+  assert.equal(events.filter(entry => entry.txId === "interrupt-test" && entry.event !== "start").length, 1);
+  assert.equal(JSON.stringify(events).includes("Authorization"), false);
+  assert.equal(JSON.stringify(events).includes(Buffer.from("admin:1234").toString("base64")), false);
+});
+
 it("requires authentication for indexes, files, HEAD and ranges, including when auth is not configured", async t => {
   const { url } = await fixture(t, { enabled: true, mounts });
   for (const [target, options] of [
@@ -181,13 +219,14 @@ it("discovers authenticated Android endpoints in OpenAPI/schema and checks and d
   const api = createApiVue(client);
   t.after(() => api.dispose());
   await api.initialized;
-  const progress = () => {};
+  let progressCalls = 0;
+  const progress = () => { progressCalls++; };
   const updater = {
     async stop() {},
     async getInstalledVersion() { return { version: { code: 10 } }; },
     async download(downloadUrl, options) {
       assert.equal(downloadUrl, `${url}${mountPath}/release.apk`);
-      assert.equal(options.onDownloadProgress, progress);
+      options.onDownloadProgress({ progress: 50 });
       assert.equal(options.authorization, `Bearer ${await client.token()}`);
       const response = await globalThis.fetch(downloadUrl, { headers: { Authorization: options.authorization } });
       assert.equal(response.status, 200);
@@ -196,6 +235,7 @@ it("discovers authenticated Android endpoints in OpenAPI/schema and checks and d
   };
   assert.equal(await api.checkAndroidUpdate({ updater }), true);
   assert.equal(await api.downloadAndroidUpdate({ updater, downloadOptions: { onDownloadProgress: progress } }), "APK CONTENT");
+  assert.equal(progressCalls, 1);
 });
 
 it("uploads an authenticated APK and metadata, replaces files and rejects invalid submissions", async t => {

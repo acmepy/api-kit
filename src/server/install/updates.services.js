@@ -6,6 +6,8 @@ import { normalizeMountPath } from "../utils/normalize.js";
 import { uploadUpdate } from "./update-upload.js";
 import { renderUpdateUpload, renderUpdateIndex, uploadScript } from "./update-pages.js";
 import { stylesheet, bootstrapStylesheet } from "../../log-viewer/page.js";
+import { log } from "../logger/index.js";
+import { getContext } from "../context/request-context.js";
 
 export function normalizeUpdateMounts(updates, baseDir) {
   if (updates == null || updates === false) return [];
@@ -46,7 +48,10 @@ export function installUpdateRoutes(router, mounts, authorize, routeRegistry, st
       required: true, content: { "multipart/form-data": { schema: { type: "object", required: ["apk", "json"], properties: { apk: { type: "string", format: "binary" }, json: { type: "string", format: "binary" } } } } },
     });
     const files = express.static(mount.root, { index: false, redirect: false, dotfiles: "ignore", fallthrough: false });
-    router.use(mount.mountPath, authorize({ auth: { required: true } }), async (req, res, next) => {
+    router.use(mount.mountPath, (req, res, next) => {
+      if (["GET", "HEAD"].includes(req.method) && /\.apk$/i.test(req.path)) traceApkDownload(req, res, mount);
+      next();
+    }, authorize({ auth: { required: true } }), async (req, res, next) => {
       if (["GET", "HEAD"].includes(req.method)) {
         if (req.path === "/assets/bootstrap.min.css") return res.type("css").send(bootstrapStylesheet);
         if (req.path === "/assets/viewer.css") return res.type("css").send(stylesheet);
@@ -85,6 +90,26 @@ export function installUpdateRoutes(router, mounts, authorize, routeRegistry, st
       }
     });
   }
+}
+
+function traceApkDownload(req, res, mount) {
+  const started = process.hrtime.bigint();
+  const context = { txId: getContext()?.txId, mountPath: mount.mountPath, file: req.path,
+    method: req.method, ip: req.ip, range: req.headers.range || null, ifRange: req.headers["if-range"] || null };
+  log("info", "updates.download", { ...context, event: "start" });
+  let finished = false;
+  const finish = (event, error) => {
+    if (finished) return;
+    finished = true;
+    log(event === "error" || res.statusCode >= 500 ? "error" : event === "complete" ? "info" : "warn", "updates.download", { ...context, event,
+      status: res.statusCode, durationMs: Number((Number(process.hrtime.bigint() - started) / 1e6).toFixed(2)),
+      contentLength: res.getHeader("content-length") === undefined ? null : Number(res.getHeader("content-length")), contentRange: res.getHeader("content-range") || null,
+      userId: req.session?.user?.id || null, ...(error && { error }),
+    });
+  };
+  res.once("finish", () => finish(res.statusCode >= 400 ? "failed" : "complete"));
+  res.once("close", () => { if (!res.writableFinished) finish("interrupted"); });
+  res.once("error", error => finish("error", error));
 }
 
 function directoryIndex(base, entries, upload, mountBase) {

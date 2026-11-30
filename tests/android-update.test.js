@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createApiClient, MapAdapter } from "../src/client/index.js";
 import { createApiVue } from "../src/vue/index.js";
 
-async function setup(t) {
+async function setup(t, logging = false) {
   const calls = [];
   let metadata = { elements: [{ versionCode: 11 }] };
   let status = 200;
@@ -13,7 +13,7 @@ async function setup(t) {
     download: { method: 'GET', path: '/installers/android/app-debug.apk' },
   } }];
   const client = createApiClient({ url: "http://server/api", adapter: new MapAdapter(),
-    createAdapter: () => new MapAdapter(), changes: false, sse: false,
+    createAdapter: () => new MapAdapter(), changes: false, sse: false, logging,
     fetch: async (url, options) => {
       if (new URL(url).pathname === "/api/ping") return Response.json({ ok: true });
       if (new URL(url).pathname === "/api/schema.json") return Response.json({ services: [], updates });
@@ -115,7 +115,8 @@ it("uses the current token for native downloads and propagates native download e
 
 for (const stopResult of ["ok", "reject", "hang"]) {
   it(`times out native downloads after two minutes and calls stop even if stop can ${stopResult}`, async t => {
-    const { client } = await setup(t);
+    const events = [];
+    const { client } = await setup(t, { log: (_prefix, scope, event, details) => { if (scope === "android.download") events.push({ event, ...details }); } });
     await client.syncServices();
     const api = createApiVue(client);
     t.after(() => api.dispose());
@@ -146,10 +147,38 @@ for (const stopResult of ["ok", "reject", "hang"]) {
     await rejected;
     assert.equal(stopCalls, 1);
     assert.equal(api.error.value.code, "DOWNLOAD_TIMEOUT");
+    assert.ok(events.some(entry => entry.event === "timeout"));
+    assert.ok(events.some(entry => entry.event === "stop.start"));
     rejectDownload(new Error("Late native cancellation"));
     await Promise.resolve();
   });
 }
+
+it("logs native download progress and results without leaking credentials or changing callbacks", async t => {
+  const events = [];
+  const { client } = await setup(t, { log: (_prefix, scope, event, details) => { if (scope === "android.download") events.push({ event, ...details }); } });
+  let progressCalls = 0;
+  const updater = {
+    async stop() {},
+    async download(_url, options) {
+      for (const progress of [0, 1, 100]) options.onDownloadProgress({ progress, bytes: 100, bytesReceived: progress });
+      return { name: "app.apk", sensitive: options.authorization };
+    },
+  };
+  await client.downloadAndroidUpdate({ updater, downloadOptions: { onDownloadProgress: () => { progressCalls++; } } });
+  assert.equal(progressCalls, 3);
+  assert.deepEqual(events.map(entry => entry.event), ["start", "progress", "progress", "complete"]);
+  assert.equal(events[2].bytesReceived, 100);
+  assert.equal(new Set(events.map(entry => entry.downloadId)).size, 1);
+  assert.ok(events.every(entry => entry.durationMs >= 0));
+  const error = { message: "Native failed with test-token", stack: "native stack test-token", code: "NATIVE_FAILURE" };
+  updater.download = async () => { throw error; };
+  await assert.rejects(client.downloadAndroidUpdate({ updater }), cause => cause === error);
+  assert.equal(events.at(-1).event, "error");
+  assert.equal(events.at(-1).error.code, "NATIVE_FAILURE");
+  assert.match(events.at(-1).error.stack, /native stack/);
+  assert.equal(JSON.stringify(events).includes("test-token"), false);
+});
 
 for (const outcome of ["success", "failure"]) {
   it(`clears the Android timeout after download ${outcome}`, async t => {
