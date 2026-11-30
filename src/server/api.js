@@ -129,6 +129,12 @@ export async function createApi(conf = {}) {
   const openapi = normalizeOpenApiConfig(config.openapi);
   const postman = normalizePostmanConfig(config.postman, openapi);
 
+  if (config.trustProxy !== false && config.trustProxy !== undefined) {
+    mainRouter.use((req, _res, next) => {
+      req.app.set("trust proxy", config.trustProxy);
+      next();
+    });
+  }
   mainRouter.use(runWithContext);
   mainRouter.use(requestLogger);
   await installHttpMiddleware(mainRouter, config);

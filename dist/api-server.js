@@ -3373,13 +3373,6 @@ function iamAuthOptions(auth, adapter) {
 }
 
 async function installHttpMiddleware(router, config) {
-  if (config.trustProxy !== false && config.trustProxy !== undefined) {
-    router.use((req, _res, next) => {
-      req.app.set("trust proxy", config.trustProxy);
-      next();
-    });
-  }
-
   const corsOptions = normalizeMiddlewareOptions(config.cors);
   if (corsOptions) {
     const { default: cors } = await import('cors');
@@ -3631,6 +3624,7 @@ function installUpdateRoutes(router, mounts, authorize, routeRegistry, strategie
 function traceApkDownload(req, res, mount) {
   const started = process.hrtime.bigint();
   const context = { txId: getContext()?.txId, mountPath: mount.mountPath, file: req.path,
+    remoteAddress: normalizeIp(req.socket?.remoteAddress || ""), forwardedFor: req.headers["x-forwarded-for"] || null,
     method: req.method, ip: clientIp(req), range: req.headers.range || null, ifRange: req.headers["if-range"] || null };
   log("info", "updates.download", { ...context, event: "start" });
   let finished = false;
@@ -3797,6 +3791,12 @@ async function createApi(conf = {}) {
   const openapi = normalizeOpenApiConfig(config.openapi);
   const postman = normalizePostmanConfig(config.postman, openapi);
 
+  if (config.trustProxy !== false && config.trustProxy !== undefined) {
+    mainRouter.use((req, _res, next) => {
+      req.app.set("trust proxy", config.trustProxy);
+      next();
+    });
+  }
   mainRouter.use(runWithContext);
   mainRouter.use(requestLogger);
   await installHttpMiddleware(mainRouter, config);
@@ -4258,7 +4258,7 @@ function viewerBrowser() {
   entries();
 }
 
-const version = "1.7.3";
+const version = "1.7.4";
 
 /** Standalone Express router: the host chooses its mount point and authorization. */
 function createLogViewer(options = {}) {

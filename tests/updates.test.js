@@ -5,7 +5,7 @@ import path from "node:path";
 import os from "node:os";
 import http from "node:http";
 import { JSDOM } from "jsdom";
-import { createApi } from "../src/server/index.js";
+import { createApi, getContext } from "../src/server/index.js";
 import { normalizeUpdateMounts } from "../src/server/install/updates.services.js";
 import { createTestSeq } from "./helpers/seq.js";
 import { createApiClient, MapAdapter } from "../src/client/index.js";
@@ -41,6 +41,32 @@ const mounts = [
   { mountPath: "/actualizaciones/android", root: "./android", index: true },
   { mountPath: "/actualizaciones/electron", root: "./electron", index: false },
 ];
+
+it("respects proxy trust and logs forwarded and connection addresses separately", async t => {
+  for (const trustProxy of [true, false]) {
+    const events = [];
+    const { url, api } = await fixture(t, { enabled: true, mounts }, undefined, {
+      trustProxy, logging: (_source, _level, ...args) => { events.push(JSON.parse(args.at(-1))); },
+    });
+    api.router.get("/client-ip", (_req, res) => res.json({ ip: getContext().audit.clientIp }));
+    const headers = { "X-Forwarded-For": "::ffff:192.168.200.25, 10.0.2.2" };
+    const response = await fetch(`${url}/actualizaciones/android/app.apk`, { headers });
+    await response.text();
+    const entry = events.find(event => event.type === "updates.download" && event.event === "start");
+    assert.equal(entry.remoteAddress, "127.0.0.1");
+    assert.equal(entry.forwardedFor, headers["X-Forwarded-For"]);
+    assert.equal(entry.ip, trustProxy ? "192.168.200.25" : "127.0.0.1");
+    const context = await (await fetch(`${url}/client-ip`, { headers })).json();
+    assert.equal(context.ip, entry.ip, "Context and audit must resolve the same client as logs");
+    if (trustProxy) {
+      const direct = await fetch(`${url}/actualizaciones/android/app.apk`);
+      await direct.text();
+      const last = events.filter(event => event.type === "updates.download" && event.event === "start").at(-1);
+      assert.equal(last.forwardedFor, null);
+      assert.equal(last.ip, "127.0.0.1", "Without X-Forwarded-For, the original IP cannot be inferred");
+    }
+  }
+});
 
 it("logs APK ranges, failures and interrupted transfers with transaction IDs and without credentials", { timeout: 10_000 }, async t => {
   const events = [];

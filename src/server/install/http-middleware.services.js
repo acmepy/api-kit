@@ -2,13 +2,6 @@ import express from "express";
 import { normalizeMiddlewareOptions, normalizeTextOptions } from "../utils/normalize.js";
 
 export async function installHttpMiddleware(router, config) {
-  if (config.trustProxy !== false && config.trustProxy !== undefined) {
-    router.use((req, _res, next) => {
-      req.app.set("trust proxy", config.trustProxy);
-      next();
-    });
-  }
-
   const corsOptions = normalizeMiddlewareOptions(config.cors);
   if (corsOptions) {
     const { default: cors } = await import("cors");
