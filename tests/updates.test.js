@@ -183,6 +183,7 @@ it("discovers authenticated Android endpoints in OpenAPI/schema and checks and d
   await api.initialized;
   const progress = () => {};
   const updater = {
+    async stop() {},
     async getInstalledVersion() { return { version: { code: 10 } }; },
     async download(downloadUrl, options) {
       assert.equal(downloadUrl, `${url}${mountPath}/release.apk`);

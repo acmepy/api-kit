@@ -235,10 +235,24 @@ export class ApiClient {
 
   async downloadAndroidUpdate({ mountPath, updater, downloadOptions = {} } = {}) {
     if (typeof updater?.download !== "function") throw new TypeError("updater requiere download()");
+    if (typeof updater?.stop !== "function") throw new TypeError("updater requiere stop()");
     const mount = await this.#androidUpdate(mountPath);
     const token = await this.token();
     if (!token) throw new ApiClientError("Sesion local requerida", { status: 401 });
-    return updater.download(this.#updateUrl(mount.operations.download?.path), { ...downloadOptions, authorization: `Bearer ${token}` });
+    let timer;
+    try {
+      return await Promise.race([
+        new Promise((_, reject) => {
+          timer = setTimeout(() => {
+            reject(new ApiClientError("La descarga del APK superó los 2 minutos", {
+              response: { ok: false, code: "DOWNLOAD_TIMEOUT" },
+            }));
+            Promise.resolve().then(() => updater.stop()).catch(() => {});
+          }, 120_000);
+        }),
+        updater.download(this.#updateUrl(mount.operations.download?.path), { ...downloadOptions, authorization: `Bearer ${token}` }),
+      ]);
+    } finally { clearTimeout(timer); }
   }
 
   async updateUserOptions(options) {

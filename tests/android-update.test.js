@@ -98,7 +98,7 @@ it("uses the current token for native downloads and propagates native download e
   await api.initialized;
   let calls = 0;
   const error = new Error("Native download failed");
-  const updater = { async download(url, options) {
+  const updater = { async stop() {}, async download(url, options) {
     calls++;
     assert.equal(url, "http://server/installers/android/app-debug.apk");
     assert.equal(options.authorization, "Bearer renewed-token");
@@ -112,3 +112,59 @@ it("uses the current token for native downloads and propagates native download e
   await assert.rejects(api.downloadAndroidUpdate({ updater }), cause => cause.status === 401);
   assert.equal(calls, 1);
 });
+
+for (const stopResult of ["ok", "reject", "hang"]) {
+  it(`times out native downloads after two minutes and calls stop even if stop can ${stopResult}`, async t => {
+    const { client } = await setup(t);
+    await client.syncServices();
+    const api = createApiVue(client);
+    t.after(() => api.dispose());
+    await api.initialized;
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    let started;
+    const ready = new Promise(resolve => { started = resolve; });
+    let stopCalls = 0;
+    let rejectDownload;
+    const updater = {
+      download() { started(); return new Promise((_, reject) => { rejectDownload = reject; }); },
+      stop() {
+        stopCalls++;
+        if (stopResult === "reject") throw new Error("Stop failed");
+        if (stopResult === "hang") return new Promise(() => {});
+        return Promise.resolve();
+      },
+    };
+    let settled = false;
+    const download = api.downloadAndroidUpdate({ updater });
+    const rejected = assert.rejects(download, error => error.code === "DOWNLOAD_TIMEOUT").then(() => { settled = true; });
+    await ready;
+    t.mock.timers.tick(119_999);
+    await Promise.resolve();
+    assert.equal(stopCalls, 0);
+    assert.equal(settled, false);
+    t.mock.timers.tick(1);
+    await rejected;
+    assert.equal(stopCalls, 1);
+    assert.equal(api.error.value.code, "DOWNLOAD_TIMEOUT");
+    rejectDownload(new Error("Late native cancellation"));
+    await Promise.resolve();
+  });
+}
+
+for (const outcome of ["success", "failure"]) {
+  it(`clears the Android timeout after download ${outcome}`, async t => {
+    const { client } = await setup(t);
+    await client.syncServices();
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    let stopCalls = 0;
+    const updater = {
+      async stop() { stopCalls++; },
+      async download() { if (outcome === "failure") throw new Error("Download failed"); return "APK"; },
+    };
+    if (outcome === "success") assert.equal(await client.downloadAndroidUpdate({ updater }), "APK");
+    else await assert.rejects(client.downloadAndroidUpdate({ updater }), /Download failed/);
+    t.mock.timers.tick(120_000);
+    await Promise.resolve();
+    assert.equal(stopCalls, 0);
+  });
+}

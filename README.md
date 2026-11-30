@@ -135,6 +135,8 @@ Requiere `schema` habilitado en el servidor y una sesion con token. Recibe el pl
 
 Si existe mas de un montaje Android, ambos metodos requieren `mountPath`, por ejemplo `{ updater: ApkUpdater, mountPath: "/actualizaciones/android" }`. Sin montajes o con una seleccion ambigua se genera un error. La instalacion y su confirmacion quedan a cargo de la app.
 
+La descarga tiene un timeout total de 2 minutos (no se reinicia con el progreso). Al vencer, llama a `updater.stop()` y rechaza con `code: "DOWNLOAD_TIMEOUT"`, tambien desde Vue. El plugin recibido debe exponer `download()` y `stop()`. Si la descarga termina o falla antes, se cancela el temporizador. Si `stop()` falla o no responde, igualmente se informa el timeout; no se confirma que el proceso nativo haya podido detenerse.
+
 Se admiten hasta 100 MiB por peticion. Se validan extensiones `.apk`/`.json`, nombres simples y metadata JSON de tipo objeto antes de escribir archivos. No se verifica la firma ni el contenido binario del APK. Los archivos conservan su nombre y reemplazan los existentes: por ejemplo, `app-debug.apk` y `output-metadata.json`. Primero se escriben ambos en un directorio temporal y luego se publica el APK seguido del JSON. La publicacion de ambos archivos no constituye una transaccion atomica. Responde `{ ok: true, data: { apk: "app-debug.apk", json: "output-metadata.json" } }`.
 
 ## Visor de logs

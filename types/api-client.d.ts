@@ -149,7 +149,7 @@ export interface AndroidUpdateOptions {
 }
 export interface AndroidDownloadOptions {
   mountPath?: string;
-  updater: { download(url: string, options: Record<string, unknown>): Promise<unknown> };
+  updater: { download(url: string, options: Record<string, unknown>): Promise<unknown>; stop(): Promise<unknown> };
   downloadOptions?: Record<string, unknown>;
 }
 export class ApiClient {
