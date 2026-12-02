@@ -20,6 +20,7 @@ export function buildSchemaDocument({ routes, modules, session } = {}) {
 
     if (!services.has(route.module)) services.set(route.module, {
       name: route.module,
+      cache: (module.config.cache ?? module.model?.resourceDefinition?.cache) !== false,
       tableName: module.model?.tableName,
       primaryKeyAttributes: module.model?.primaryKeyAttributes || ["id"],
       primaryKeyTypes: Object.fromEntries((module.model?.primaryKeyAttributes || []).map(field => [field, module.model.rawAttributes[field].type.key])),

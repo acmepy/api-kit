@@ -1,6 +1,6 @@
 import { ref, readonly, provide, inject, reactive, watch, onScopeDispose, computed } from 'vue';
 
-const version = "1.7.4";
+const version = "1.7.5";
 
 /** Injection key used by the ApiKit Vue plugin. */
 const ApiVueKey = Symbol("ApiKitVue");
@@ -135,40 +135,51 @@ function useApiService(name) {
   const loading = ref(false);
   const error = ref(null);
   let active = true;
+  let running = 0;
+  let lastQuery = {};
+  let refreshVersion = 0;
 
   const service = () => api.client.service(name);
-  const refresh = async () => {
+  const refresh = async (query = lastQuery) => {
+    lastQuery = query;
+    const version = ++refreshVersion;
     if (typeof api.client.services === "function" && !api.client.services().has(name)) {
       return { ok: true, data: records.value };
     }
     loading.value = true;
     error.value = null;
     try {
-      const response = await service().list();
-      if (active) records.value = response.data || [];
+      const response = await service().list(query);
+      if (active && version === refreshVersion) records.value = response.data || [];
       return response;
     } catch (cause) {
-      if (active) error.value = cause;
+      if (active && version === refreshVersion) error.value = cause;
       throw cause;
     } finally {
-      if (active) loading.value = false;
+      if (active && version === refreshVersion) loading.value = false;
     }
   };
 
   const run = (operation) => async (...args) => {
     error.value = null;
+    running++;
     try {
-      const response = await service()[operation](...args);
-      await refresh();
+      const uncachedPull = service().cache === false && operation === "pull";
+      const response = uncachedPull ? await refresh(args[0] || {}) : await service()[operation](...args);
+      if (!uncachedPull) await refresh();
       return response;
     } catch (cause) {
       error.value = cause;
       throw cause;
-    }
+    } finally { running--; }
   };
 
   const unsubscribe = api.client.onChange(event => {
     if (event?.type === "sync") return;
+    if (api.client.services?.().get(name)?.cache === false) {
+      if (["logout", "auth-expired", "tenant-changing"].includes(event?.source)) { records.value = []; return; }
+      if (running || event?.type !== "cache" || event.service !== name) return;
+    }
     refresh().catch(() => {});
   });
   refresh().catch(() => {});

@@ -22,6 +22,7 @@ const MODULE_DEFAULTS = { auth: { required: false, strategies: [] }, tags: [], d
 export function normalizeModule(config, options = {}) {
   const name = config.name;
   if (!name) throw new Error("Module config requires 'name'");
+  if (config.cache !== undefined && typeof config.cache !== "boolean") throw new TypeError("cache debe ser booleano");
 
   const moduleBasePath = config.basePath || `/${name}`;
   const auth = normalizeAuth(config.auth === undefined ? options.auth : config.auth);

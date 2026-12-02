@@ -195,6 +195,7 @@ export interface ServiceOptions {
   client: ApiClient;
   name: string;
   tableName?: string;
+  cache?: boolean;
   path?: string;
   operations?: Record<string, unknown>;
   schemas?: Record<string, unknown>;
@@ -229,6 +230,7 @@ export class BaseService<T extends ServiceRecord = ServiceRecord> {
   readonly client: ApiClient;
   readonly name: string;
   readonly tableName?: string;
+  readonly cache: boolean;
   readonly path: string;
   readonly operations: Record<string, unknown>;
   readonly schemas: Record<string, unknown> | null;
@@ -238,9 +240,9 @@ export class BaseService<T extends ServiceRecord = ServiceRecord> {
   readonly prefix: string;
   readonly adapter: StorageAdapter<T>;
   keyOf(record?: Partial<T>): string | number | undefined;
-  list(): Promise<ApiResponse<T[]>>;
+  list(query?: Record<string, unknown>): Promise<ApiResponse<T[]>>;
   pending(): Promise<ApiResponse<T[]>>;
-  get(id: ServiceId): Promise<ApiResponse<T | null>>;
+  get(id: ServiceId, query?: Record<string, unknown>): Promise<ApiResponse<T | null>>;
   create(data: Partial<T>, options?: { pending?: boolean }): Promise<ApiResponse<T>>;
   save(data: Partial<T>, options?: { pending?: boolean }): Promise<ApiResponse<T>>;
   update(id: ServiceId, data: Partial<T>, options?: { pending?: boolean }): Promise<ApiResponse<T>>;

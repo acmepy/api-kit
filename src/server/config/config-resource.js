@@ -24,6 +24,7 @@ const STRING_TYPE_NORMALIZERS = {
 };
 
 export function defineResource(definition = {}) {
+  if (definition.cache !== undefined && typeof definition.cache !== "boolean") throw new ConfigError("cache debe ser booleano");
   const { attributes = {}, schemas = {}, model: CustomModel = null } = definition;
   const modelOptions = pickModelOptions(definition);
   const normalizedAttributes = normalizeAttributes(attributes);

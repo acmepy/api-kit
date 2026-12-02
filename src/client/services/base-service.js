@@ -1,17 +1,18 @@
 import yep from "yep";
 import { formatUrlDateTime } from "../../date-time.js";
 import { fillPath } from "../utils.js";
-import {defaultAdapter} from "../adapters/index.js";
+import {defaultAdapter, MapAdapter} from "../adapters/index.js";
 import { ApiClientError } from "../errors.js";
 
 export class BaseService {
   #temporaryStorage = null;
 
-  constructor({ client, name, tableName, path, operations = {}, schemas = {}, primaryKeyAttributes = ["id"], primaryKeyTypes = {}, details = {}, tenant, prefix = "api", createAdapter }) {
+  constructor({ client, name, tableName, path, cache = true, operations = {}, schemas = {}, primaryKeyAttributes = ["id"], primaryKeyTypes = {}, details = {}, tenant, prefix = "api", createAdapter }) {
     this.client = client;
     this.name = name;
     this.tableName = tableName;
     this.path = path;
+    this.cache = cache !== false;
     this.operations = operations;
     this.primaryKeyAttributes = primaryKeyAttributes;
     this.primaryKeyTypes = primaryKeyTypes;
@@ -19,9 +20,9 @@ export class BaseService {
     this.tenant = tenant;
     this.schemas = Object.keys(schemas).length > 0 ? schemas : null;
     this.prefix = prefix;
-    this.adapter = createAdapter?.({ service: name, prefix: this.prefix, keyOf: (record) => this.keyOf(record) });
+    this.adapter = this.cache ? createAdapter?.({ service: name, prefix: this.prefix, keyOf: (record) => this.keyOf(record) }) : new MapAdapter();
     if (client.trackServiceOperation && !["pending", "session", "schema"].includes(name)) {
-      for (const method of ["save", "create", "update", "remove", "createDetail", "updateDetail", "removeDetail", "pull", "pullOne", "push", "pushOne", "applyData", "request", "export", "import", "importTemplate"]) {
+      for (const method of [...(this.cache ? [] : ["list", "get"]), "save", "create", "update", "remove", "createDetail", "updateDetail", "removeDetail", "pull", "pullOne", "push", "pushOne", "applyData", "request", "export", "import", "importTemplate"]) {
         const execute = this[method].bind(this);
         this[method] = (...args) => client.trackServiceOperation(this, method, () => execute(...args));
       }
@@ -64,6 +65,7 @@ export class BaseService {
 
   async #writeDetail(operation, id, detail, detailId, body) {
     const response = await this.#send(operation, { params: { id, detail, detailId }, body });
+    if (!this.cache) { this.#notify(); return response; }
     const current = await this.adapter.get(this.#cacheKey(id));
     const keys = this.details[detail]?.primaryKeyAttributes;
     if (current && Array.isArray(current[detail]) && response.data && keys?.length) {
@@ -77,22 +79,26 @@ export class BaseService {
     return response;
   }
 
-  async list() {
+  async list(query = {}) {
+    if (!this.cache) return this.#send("list", { query });
     return { ok: true, data: await this.adapter.getAll() };
   }
 
   async pending() {
+    if (!this.cache) return { ok: true, data: [] };
     const result = await this.list();
     return { ...result, data: result.data.filter((record) => record?.pending) };
   }
 
-  async get(id) {
+  async get(id, query = {}) {
+    if (!this.cache) return this.#send("get", { params: { id }, query });
     const data = await this.adapter.get(this.#cacheKey(id));
     return { ok: Boolean(data), data };
   }
 
   async save(data = {}, options = {}) {
     const key = this.keyOf(data);
+    if (!this.cache) return key === undefined ? this.create(data, options) : this.update(this.primaryKeyAttributes.length === 1 ? key : data, data, options);
     return key !== undefined && await this.adapter.get(key)
       ? this.update(this.primaryKeyAttributes.length === 1 ? key : data, data, options)
       : this.create(data, options);
@@ -101,6 +107,10 @@ export class BaseService {
   async create(data = {}, options = {}) {
     this.#assertPendingTenant(data);
     const record = { ...await this.validate({ ...data, ...this.#tenantScope() }, "create"), ...this.#tenantScope() };
+    if (!this.cache) {
+      const response = await this.#send("create", { body: record });
+      this.#notify(); return response;
+    }
     const pending = options.pending ?? true;
     let networkFailed = false;
     if (!pending) {
@@ -122,6 +132,11 @@ export class BaseService {
   }
 
   async update(id, data = {}, options = {}) {
+    if (!this.cache) {
+      const record = await this.validate({ ...data, ...this.#keyValues(id), ...this.#tenantScope() }, "update");
+      const response = await this.#send("update", { params: { id }, body: record });
+      this.#notify(); return response;
+    }
     const current = await this.adapter.get(this.#cacheKey(id));
     this.#assertPendingTenant(current);
     const creating = current?.pending && current.operation === "create";
@@ -148,6 +163,10 @@ export class BaseService {
   }
 
   async remove(id, options = {}) {
+    if (!this.cache) {
+      const response = await this.#send("remove", { params: { id } });
+      this.#notify(); return response;
+    }
     const current = await this.adapter.get(this.#cacheKey(id));
     this.#assertPendingTenant(current);
     if (current?.pending && current.operation === "create") {
@@ -176,6 +195,7 @@ export class BaseService {
   }
 
   async pull(query = {}) {
+    if (!this.cache) return this.list(query);
     const sync = this.client.beginSync?.(this.name, "download");
     try {
       const records = [];
@@ -211,6 +231,7 @@ export class BaseService {
   }
 
   async pullOne(id, query = {}) {
+    if (!this.cache) return this.get(id, query);
     const response = await this.#send("get", { params: { id }, query });
     if (response.data && this.keyOf(response.data) !== undefined) {
       await this.adapter.add(response.data);
@@ -220,6 +241,7 @@ export class BaseService {
   }
 
   async applyData(data) {
+    if (!this.cache) return;
     if (!data || typeof data !== "object") return;
     const action = String(data.action || data.type || "").toLowerCase();
     const isCreate = action === "create" || action === "bulk-create";
@@ -255,6 +277,7 @@ export class BaseService {
   }
 
   async push(id = null) {
+    if (!this.cache) return { ok: true, results: [], errors: [] };
     const sync = this.client.beginSync?.(this.name, "upload");
     try {
       const targets = id === null ? (await this.pending()).data : [await this.adapter.get(this.#cacheKey(id))].filter(Boolean);
@@ -277,6 +300,7 @@ export class BaseService {
   }
 
   async pushOne(record) {
+    if (!this.cache) throw new Error("El servicio sin cache no admite pendientes");
     const sync = this.client.beginSync?.(this.name, "upload");
     try {
       sync?.update({ status: "uploading", total: 1 });
@@ -412,6 +436,7 @@ export class BaseService {
   }
 
   async clear() {
+    if (!this.cache) return;
     await this.adapter.clear();
     this.#notify();
   }

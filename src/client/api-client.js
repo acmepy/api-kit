@@ -637,7 +637,7 @@ export class ApiClient {
     for (const descriptor of discoverServiceDescriptors(schema, this.#baseUrl)) {
       if (!descriptor.operations.list) continue;
       const service = new BaseService({ client: this, prefix: this.#prefix, createAdapter: this.#createAdapter, ...descriptor });
-      if (this.#session?.tenantId !== undefined) {
+      if (service.cache && this.#session?.tenantId !== undefined) {
         const scopeId = `tenant:${descriptor.name}`;
         const scope = await this.#adapter.get(scopeId);
         if (scope?.tenantId !== this.#session.tenantId || scope?.userId !== this.#session.user?.id) {
@@ -652,6 +652,7 @@ export class ApiClient {
       }
       this.#services.set(descriptor.name, service);
       if (Object.keys(descriptor.schemas || {}).length > 0) await schemaService.update(descriptor.name, descriptor.schemas);
+      if (!service.cache) continue;
       try {
         const localRecords = (await service.list()).data;
         const cacheFresh = await this.#isServiceCacheFresh(descriptor.name);
@@ -668,6 +669,7 @@ export class ApiClient {
   }
 
   #refreshServiceInBackground(service) {
+    if (!service.cache) return;
     if (!this.#online || !this.#sessionSyncEnabled || this.#authExpired) return;
     if (this.#backgroundServiceSyncs.has(service.name)) return;
     this.#log("service", "actualizando en segundo plano", { service: service.name });
@@ -680,6 +682,7 @@ export class ApiClient {
   }
 
   #scheduleServiceRefresh(service, { force = false, reason } = {}) {
+    if (!service.cache) return;
     if (!this.#online || !this.#sessionSyncEnabled || this.#authExpired) return;
     if (this.#serviceSyncDelay === false) {
       this.#log("service", "precarga desactivada", { service: service.name, reason });

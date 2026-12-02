@@ -191,6 +191,7 @@ const STRING_TYPE_NORMALIZERS = {
 };
 
 function defineResource(definition = {}) {
+  if (definition.cache !== undefined && typeof definition.cache !== "boolean") throw new ConfigError("cache debe ser booleano");
   const { attributes = {}, schemas = {}, model: CustomModel = null } = definition;
   const modelOptions = pickModelOptions(definition);
   const normalizedAttributes = normalizeAttributes(attributes);
@@ -495,10 +496,10 @@ function isStaticModule(input) {
 
 function normalizeModuleInput(input) {
   if (!isResourceDefinition(input)) return input;
-  const { name, basePath, description, tags, endpoints, schema, auth, audit, filterWhitelist, defaultOrder, maxSize, details, ...definition } = input;
+  const { name, basePath, description, tags, endpoints, schema, auth, audit, cache, filterWhitelist, defaultOrder, maxSize, details, ...definition } = input;
   const resource = defineResource(definition);
   const moduleName = name || definition.tableName || definition.modelName?.toLowerCase();
-  if (!Array.isArray(details)) return { name: moduleName, basePath, description, tags, endpoints, schema, auth, audit, filterWhitelist, defaultOrder, maxSize, details, resource};
+  if (!Array.isArray(details)) return { name: moduleName, basePath, description, tags, endpoints, schema, auth, audit, cache, filterWhitelist, defaultOrder, maxSize, details, resource};
 
   const detailResources = normalizeDetailResources({ parentDefinition: definition, parentResource: resource, details });
   return {
@@ -510,6 +511,7 @@ function normalizeModuleInput(input) {
     schema,
     auth,
     audit,
+    cache,
     filterWhitelist,
     defaultOrder,
     maxSize,
@@ -667,6 +669,7 @@ const MODULE_DEFAULTS = { auth: { required: false, strategies: [] }, tags: [], d
 function normalizeModule(config, options = {}) {
   const name = config.name;
   if (!name) throw new Error("Module config requires 'name'");
+  if (config.cache !== undefined && typeof config.cache !== "boolean") throw new TypeError("cache debe ser booleano");
 
   const moduleBasePath = config.basePath || `/${name}`;
   const auth = normalizeAuth(config.auth === undefined ? options.auth : config.auth);
@@ -1310,6 +1313,7 @@ function buildSchemaDocument({ routes, modules, session } = {}) {
 
     if (!services.has(route.module)) services.set(route.module, {
       name: route.module,
+      cache: (module.config.cache ?? module.model?.resourceDefinition?.cache) !== false,
       tableName: module.model?.tableName,
       primaryKeyAttributes: module.model?.primaryKeyAttributes || ["id"],
       primaryKeyTypes: Object.fromEntries((module.model?.primaryKeyAttributes || []).map(field => [field, module.model.rawAttributes[field].type.key])),
@@ -4258,7 +4262,7 @@ function viewerBrowser() {
   entries();
 }
 
-const version = "1.7.4";
+const version = "1.7.5";
 
 /** Standalone Express router: the host chooses its mount point and authorization. */
 function createLogViewer(options = {}) {

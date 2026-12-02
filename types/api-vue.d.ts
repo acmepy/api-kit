@@ -37,8 +37,8 @@ export interface ApiVueService<T extends ServiceRecord = ServiceRecord> {
   loading: Readonly<Ref<boolean>>;
   error: Readonly<Ref<unknown>>;
   empty: Readonly<Ref<boolean>>;
-  refresh(): Promise<ApiResponse<T[]>>;
-  list(): Promise<ApiResponse<T[]>>;
+  refresh(query?: Record<string, unknown>): Promise<ApiResponse<T[]>>;
+  list(query?: Record<string, unknown>): Promise<ApiResponse<T[]>>;
   get: BaseService<T>["get"];
   export: BaseService<T>["export"];
   import: BaseService<T>["import"];

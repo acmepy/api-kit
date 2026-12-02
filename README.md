@@ -905,6 +905,23 @@ El adapter IndexedDB usa `idb-keyval` y conserva la misma interfaz de almacenami
 
 Usa una sola base de datos por `prefix` (`api` por defecto), con un almacen por servicio (`session`, `schema`, `clientes`, etc.). Con `prefix: "vue"`, todos esos almacenes aparecen dentro de la base `vue`. Puedes indicar `dbName` para elegir otro nombre de base. Al descubrir nuevos servicios, el adaptador actualiza la version de IndexedDB y agrega sus almacenes sin borrar los existentes. Las conexiones del adaptador se cierran cuando otra pestana cambia la version y se reabren en el siguiente acceso. Si una conexion externa impide la actualizacion, la operacion informa el bloqueo para poder reintentar. No se trasladan automaticamente datos desde bases separadas por servicio creadas por una configuracion anterior.
 
+Puedes desactivar la cache de registros por recurso:
+
+```js
+{
+  name: "inventarios",
+  modelName: "Inventarios",
+  cache: false,
+  attributes: { /* ... */ },
+}
+```
+
+Tambien se admite en `defineResource()` o en el modulo que envuelve al recurso. Por defecto es `true`. La opcion se publica en `schema.json`; si el manifiesto sigue cacheado, usa `client.syncServices(true)` o `api.sync(true)` en Vue para actualizarlo.
+
+Con `cache: false`, el servicio no crea un almacen persistente de registros ni hace precargas, incluso con sincronizacion forzada. `list(query)` y `get(id, query)` consultan al servidor; `pull(query)` devuelve una pagina, respetando filtros y paginacion del servidor, y `pullOne` consulta el registro directamente. Create, update, remove y las escrituras de detalle son directas; los errores de red se propagan, sin generar pendientes. Las opciones `pending` no habilitan trabajo offline en estos recursos. `pending()` devuelve una lista vacia y `push()` no envia operaciones. Los eventos SSE/changes no almacenan sus registros.
+
+En estos servicios, `save(data)` usa update si recibe la clave completa y create si falta; para crear una clave manual, llama a `create()` explicitamente. Vue conserva los resultados reactivos en pantalla, admite `list(query)`/`refresh(query)` y vuelve a consultar despues de escribir. La sesion y los schemas de validacion siguen disponibles en el cliente; la opcion desactiva la cache de registros del recurso.
+
 El cliente descubre las claves primarias y los nombres de detalle desde `schema.json`. La cache conserva los campos originales, sin agregar un `id` a recursos que usan otra clave. Para una clave compuesta, `get`, `pullOne`, `update`, `remove` y `push` reciben un objeto con todos sus componentes. `useApiForm` puede obtener esa clave de los datos iniciales al editar.
 
 El manifiesto tambien incluye `primaryKeyTypes`. Las claves de tipo `date` se envian en ruta y query con el mismo formato de `changes`: `YYYY-MM-DD_HH.mm.ss.SSSZZ`, usando la zona local del dispositivo. Por ejemplo, `2026-06-30T03:00:00.000Z` se envia como `2026-06-30_00.00.00.000-0300` en UTC-3. El servidor acepta ambos formatos y compara las fechas por instante, incluidos los milisegundos. Esto no modifica el body ni las claves locales de cache. Si el manifiesto anterior sigue cacheado, `client.syncServices(true)` (o `api.sync(true)` en Vue) descarga los tipos actualizados.

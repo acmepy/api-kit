@@ -40,7 +40,7 @@ export class BaseService<T = Record<string, unknown>> {
 }
 export class BaseRouter { constructor(options?: Record<string, unknown>); }
 export class BaseModule { constructor(options?: Record<string, unknown>); }
-export interface ResourceDefinition { name: string; tenant?: boolean | { attribute: string }; [key: string]: unknown; }
+export interface ResourceDefinition { name: string; cache?: boolean; tenant?: boolean | { attribute: string }; [key: string]: unknown; }
 export function defineResource(definition: ResourceDefinition): ResourceDefinition;
 export interface RouteDefinition { method: string; path: string; permission?: string; handler?: (...args: unknown[]) => unknown; [key: string]: unknown; }
 export class RouteRegistry { add(route: RouteDefinition): RouteDefinition; all(): RouteDefinition[]; find(method: string, path: string): RouteDefinition | undefined; }

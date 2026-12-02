@@ -69,10 +69,10 @@ function isStaticModule(input) {
 
 function normalizeModuleInput(input) {
   if (!isResourceDefinition(input)) return input;
-  const { name, basePath, description, tags, endpoints, schema, auth, audit, filterWhitelist, defaultOrder, maxSize, details, ...definition } = input;
+  const { name, basePath, description, tags, endpoints, schema, auth, audit, cache, filterWhitelist, defaultOrder, maxSize, details, ...definition } = input;
   const resource = defineResource(definition);
   const moduleName = name || definition.tableName || definition.modelName?.toLowerCase();
-  if (!Array.isArray(details)) return { name: moduleName, basePath, description, tags, endpoints, schema, auth, audit, filterWhitelist, defaultOrder, maxSize, details, resource};
+  if (!Array.isArray(details)) return { name: moduleName, basePath, description, tags, endpoints, schema, auth, audit, cache, filterWhitelist, defaultOrder, maxSize, details, resource};
 
   const detailResources = normalizeDetailResources({ parentDefinition: definition, parentResource: resource, details });
   return {
@@ -84,6 +84,7 @@ function normalizeModuleInput(input) {
     schema,
     auth,
     audit,
+    cache,
     filterWhitelist,
     defaultOrder,
     maxSize,
