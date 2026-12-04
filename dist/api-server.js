@@ -2788,7 +2788,7 @@ function requestLogger(req, res, next) {
 
 function errorLogger(err, req, { txId, status, code, errors }) {
   log(status >= 500 ? "error" : "warn", "http.error", {
-    txId, status, method: req.method, path: req.originalUrl || req.url, durationMs: requestDuration(req),
+    txId, status, ip: clientIp(req), method: req.method, path: req.originalUrl || req.url, durationMs: requestDuration(req),
     error: { name: err.name || err.constructor?.name || "Error", message: err.message, code,
       errors, ...(err.details && { details: err.details }), ...(status >= 500 && err.stack && { stack: err.stack }) },
   });
@@ -4262,7 +4262,7 @@ function viewerBrowser() {
   entries();
 }
 
-const version = "1.7.5";
+const version = "1.7.6";
 
 /** Standalone Express router: the host chooses its mount point and authorization. */
 function createLogViewer(options = {}) {
