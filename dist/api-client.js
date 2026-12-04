@@ -1075,7 +1075,7 @@ class SessionService extends BaseService {
   }
 }
 
-const version = "1.7.6";
+const version = "1.7.7";
 
 const DEFAULT_PREFIX = "api";
 const DEFAULT_SESSION_KEY = `${DEFAULT_PREFIX}:session`;
@@ -1999,7 +1999,7 @@ class ApiClient {
     try {
       await this.#pingRequest(controller.signal);
     } catch {
-      this.#offLine("ping");
+      if (this.#pingAbort === controller) this.#offLine("ping");
       if (this.#pingAbort === controller) this.#pingAbort = null;
       clearTimeout(timeout);
       return;
@@ -2025,6 +2025,7 @@ class ApiClient {
   async #pingRequest(signal) {
     const response = await this.request(this.#paths.ping, { method: "GET", auth: false, signal });
     const localSession = (await this.sessionService().adapter.getAll())[0];
+    signal.throwIfAborted();
     if (localSession?.authExpired) {
       this.#authExpired = true;
       this.#sessionSyncEnabled = false;

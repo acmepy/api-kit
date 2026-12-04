@@ -3,6 +3,55 @@ import assert from "node:assert/strict";
 import { createApiClient, MapAdapter } from "../src/client/index.js";
 import { createApiVue } from "../src/vue/index.js";
 
+for (const outcome of ["reject", "resolve"]) {
+it(`ignores a startup ping that can ${outcome} after login cancels it and still discovers Android updates`, async t => {
+  let finishPing;
+  let ready;
+  const pingStarted = new Promise(resolve => { ready = resolve; });
+  const events = [];
+  let schemaCalls = 0;
+  const client = createApiClient({ url: "http://server/api", adapter: new MapAdapter(), changes: false, sse: false,
+    createAdapter: options => {
+      const adapter = new MapAdapter(new Map(), options.keyOf);
+      if (options.service === "schema") {
+        const get = adapter.get.bind(adapter);
+        adapter.get = async key => { if (key === "metadata") await new Promise(resolve => setImmediate(resolve)); return get(key); };
+      }
+      return adapter;
+    },
+    fetch: async url => {
+      const path = new URL(url).pathname;
+      if (path === "/api/ping") {
+        ready();
+        return new Promise((resolve, reject) => { finishPing = () => outcome === "reject"
+          ? reject(new DOMException("Ping cancelled by login", "AbortError")) : resolve(Response.json({ ok: true })); });
+      }
+      if (path === "/api/login") return Response.json({ ok: true, data: { id: "session", token: "token" } });
+      if (path === "/api/schema.json") {
+        schemaCalls++;
+        return Response.json({ services: [], updates: [{ platform: "android", mountPath: "/android", operations: { metadata: { path: "/android/metadata.json" } } }] });
+      }
+      return Response.json({ elements: [{ versionCode: 2 }] });
+    },
+  });
+  t.after(() => client.destroy());
+  client.onChange(event => {
+    events.push(event);
+    if (event.source === "login") finishPing();
+  });
+  await pingStarted;
+  await client.login({ username: "admin" });
+  const api = createApiVue(client);
+  t.after(() => api.dispose());
+  await api.initialized;
+  assert.equal(await api.checkAndroidUpdate({ updater: { async getInstalledVersion() { return { version: { code: 1 } }; } } }), true);
+  assert.equal(schemaCalls, 1);
+  assert.equal(client.connected(), true);
+  assert.equal(events.some(event => event.type === "offline" && event.source === "ping"), false);
+  assert.equal(events.some(event => event.type === "online" && event.source === "ping"), false);
+});
+}
+
 async function setup(t, logging = false) {
   const calls = [];
   let metadata = { elements: [{ versionCode: 11 }] };

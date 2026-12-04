@@ -1,4 +1,4 @@
-const version = "1.7.6";
+const version = "1.7.7";
 
 async function runApiKitCli() {
   throw new Error("api/cli is not implemented yet");
