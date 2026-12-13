@@ -2187,8 +2187,7 @@ class BaseService {
   }
 
   async createDetail({ params, query, body, transaction = null } = {}) {
-    await this.#detailParent(params, query, transaction);
-    const { model: target, foreignKey } = this.#model.getAssociationIncludes().find(a => a.as == params.detail);
+    const { model: target, foreignKey } = await this.#detailAssociation(params, query, transaction);
     await this.#checkTenantQuery(target, query);
     if (typeof foreignKey !== "string") throw new ValidationError("La ruta de detalle requiere una clave foranea simple");
     const parentId = await this.#castFilterValue(foreignKey, params.id, target.rawAttributes[foreignKey]);
@@ -2198,8 +2197,7 @@ class BaseService {
   }
 
   async updateDetail({ params, query, body, transaction = null } = {}) {
-    await this.#detailParent(params, query, transaction);
-    const { model: target, foreignKey } = this.#model.getAssociationIncludes().find(a => a.as == params.detail);
+    const { model: target, foreignKey } = await this.#detailAssociation(params, query, transaction);
     await this.#checkTenantQuery(target, query);
     const data = await validateResourceSchema(target.resourceSchemas.update, body, transaction, target);
     const name = params.detail;
@@ -2211,8 +2209,7 @@ class BaseService {
   }
 
   async removeDetail({ params, query, body, transaction = null } = {}) {
-    await this.#detailParent(params, query, transaction);
-    const { model: target, foreignKey } = this.#model.getAssociationIncludes().find(a => a.as == params.detail);
+    const { model: target, foreignKey } = await this.#detailAssociation(params, query, transaction);
     await this.#checkTenantQuery(target, query);
     const name = params.detail;
     const where = await this.#detailWhere(target, foreignKey, params, body);
@@ -2252,6 +2249,13 @@ class BaseService {
     const key = await this.#primaryKey(params, query);
     const parent = await this.#model.findByPk(key, { ...(transaction && { transaction }) });
     if (!parent) throw new NotFoundError(this.#model.modelName);
+  }
+
+  async #detailAssociation(params, query, transaction) {
+    await this.#detailParent(params, query, transaction);
+    const association = this.#model.getAssociationIncludes().find((item) => item.as == params.detail);
+    if (!association) throw new NotFoundError(String(params.detail ?? "detalle"));
+    return association;
   }
 
   async #detailWhere(target, foreignKey, params, body) {
@@ -4262,7 +4266,7 @@ function viewerBrowser() {
   entries();
 }
 
-const version = "1.7.7";
+const version = "1.7.8";
 
 /** Standalone Express router: the host chooses its mount point and authorization. */
 function createLogViewer(options = {}) {

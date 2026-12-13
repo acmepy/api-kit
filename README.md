@@ -1,6 +1,6 @@
 # api
 
-`api` arma APIs REST sobre Express a partir de modulos declarativos, modelos de `seq`, validaciones, IAM, auditoria, OpenAPI/Postman y apps estaticas. Tambien incluye un cliente browser/Node con cache local, operaciones pendientes, actualizaciones incrementales via `changes` e instantaneas por SSE.
+`api` arma APIs REST sobre Express a partir de módulos declarativos, modelos de `seq`, validaciones, IAM, auditoría, OpenAPI/Postman y apps estáticas. También incluye un cliente para navegador y Node con caché local, operaciones pendientes, sincronización incremental por `changes` y notificaciones por SSE.
 
 ## Instalacion
 
@@ -63,19 +63,35 @@ Usuario del ejemplo:
 admin / 1234
 ```
 
-## Entrypoints
+## Entradas del paquete
 
 El paquete se importa por subpath explicito:
 
 ```js
 import { createApi } from "api/server";
-import { SeqAdapter } from "iam/adapters";
-import { createLogger, logger, LEVELS } from "logger";
 import { createApiClient } from "api/client";
-import { runApiKitCli } from "api/cli";
+import { createApiVue } from "api/vue";
+import { createLogViewer } from "api/log-viewer";
 ```
 
-El import raiz `api` no exporta API publica.
+Usa un subpath explícito para importar el paquete. El subpath `api/cli` exporta `version`; su función `runApiKitCli()` lanza un error de operación sin implementar.
+
+## Mapa del proyecto
+
+| Área | Ubicación | Responsabilidad |
+| --- | --- | --- |
+| Servidor y configuración | [`src/server/api.js`](src/server/api.js), [`config`](src/server/config), [`loaders`](src/server/loaders) | `createApi` carga los módulos y monta sus rutas en Express. |
+| Recursos y operaciones | [`src/server/base`](src/server/base), [`import`](src/server/import), [`export`](src/server/export) | Modelos, servicios y rutas de recursos, incluido CRUD, maestro-detalle, importación y exportación. |
+| HTTP y contexto | [`src/server/http`](src/server/http), [`context`](src/server/context), [`errors`](src/server/errors), [`logger`](src/server/logger), [`utils`](src/server/utils) | Respuestas, errores, contexto por petición, tenant, registros y utilidades del servidor. |
+| Integraciones del servidor | [`src/server/install`](src/server/install), [`schema`](src/server/schema) | IAM, auditoría y SSE, middleware HTTP, archivos estáticos, distribuciones de apps y documentos generados desde el registro de rutas. |
+| Cliente | [`src/client`](src/client), [`services`](src/client/services), [`adapters`](src/client/adapters) | Peticiones HTTP, descubrimiento por schema, sesión, caché y cola de pendientes. |
+| Vue | [`src/vue`](src/vue) | Plugin y composables para conectar el cliente, sus servicios y los formularios. |
+| Visor de logs | [`src/log-viewer`](src/log-viewer) | Router Express, lectura de archivos, parseo de líneas e interfaz web. |
+| CLI | [`src/cli`](src/cli) | Entrypoint reservado, con exportación de versión. |
+| Distribución | [`package.json`](package.json), [`rollup.config.js`](rollup.config.js), [`types`](types), [`dist`](dist) | Entradas públicas, configuración de build, declaraciones TypeScript y bundles publicados. |
+| Ejemplos y pruebas | [`example`](example), [`tests`](tests), [`docs`](docs) | Aplicaciones de ejemplo, suite automatizada y documentación técnica del repositorio. |
+
+Las rutas de recursos pasan la consulta al servicio, que valida los filtros y consulta el modelo de `seq`. El mismo registro de rutas alimenta los documentos Schema, OpenAPI y Postman. El cliente usa `schema.json` para descubrir los servicios.
 
 ## Archivos de actualizacion de apps
 
@@ -478,13 +494,12 @@ El ejemplo incluye `ventas` con detalles `items`.
         cantidad: { type: "integer", allowNull: false, min: 1 },
         precio: { type: "decimal", precision: 12, scale: 2, allowNull: false, min: 0 },
       },
-      removeMissing: true,
     },
   ],
 }
 ```
 
-Al crear o actualizar el maestro puedes enviar los detalles en el mismo body. Si `removeMissing: true`, los detalles omitidos en update se eliminan.
+Al crear o actualizar el maestro puedes enviar los detalles en el mismo body. En una actualización, cada lista de detalles enviada reemplaza la colección completa de esa asociación. Las colecciones que se omiten del body se conservan.
 
 ```http
 POST /api/ventas
@@ -661,13 +676,13 @@ Operadores soportados:
 | `in` | `incluido` | Lista separada por comas |
 | `between` | - | Rango con dos valores |
 
-Tambien se aceptan variantes:
+Usa `campo=valor` para igualdad y `campo[operador]=valor` para un operador explícito. Los alias de la tabla van dentro de los corchetes.
 
 ```http
 GET /api/productos?precio[mayor]=10
-GET /api/productos?precio.mayor=10
-GET /api/productos?precio__mayor=10
 ```
+
+Las claves `precio.mayor` y `precio__mayor` se interpretan como nombres de campo completos.
 
 ## Audit, Changes y SSE
 
@@ -1117,7 +1132,7 @@ const api = await createApi({
 });
 ```
 
-`cors`, `helmet`, `compression` y `rateLimit` son dependencias peer opcionales. CORS esta desactivado por defecto; si activas cualquiera de ellas, debe estar instalada.
+`cors`, `helmet`, `compression` y `express-rate-limit` son dependencias peer opcionales. La opción `rateLimit` carga `express-rate-limit`. CORS está desactivado por defecto. Instala las dependencias de las opciones que actives.
 
 ## OpenAPI y Postman
 

@@ -3,7 +3,7 @@ export default [
     ignores: ['dist/**', 'node_modules/**'],
   },
   {
-    files: ['src/**/*.js', 'tests/**/*.js', 'example/**/*.js', '*.config.js'],
+    files: ['src/**/*.js', 'tests/**/*.js', 'fuzz/**/*.js', 'example/**/*.js', '*.config.js'],
     languageOptions: {
       ecmaVersion: 'latest',
       sourceType: 'module'
