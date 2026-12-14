@@ -314,6 +314,7 @@ class ApiClientError extends Error {
 
 class BaseService {
   #temporaryStorage = null;
+  #temporaryIdTask = Promise.resolve();
 
   constructor({ client, name, tableName, path, cache = true, operations = {}, schemas = {}, primaryKeyAttributes = ["id"], primaryKeyTypes = {}, details = {}, tenant, prefix = "api", createAdapter }) {
     this.client = client;
@@ -577,11 +578,21 @@ class BaseService {
   }
 
   async nextTemporaryId() {
-    if (!this.#temporaryStorage) this.#temporaryStorage = defaultAdapter({ prefix: this.prefix, service: "temporaryKey" });
-    const record = await this.#temporaryStorage.get("temporaryKey");
-    const value = Number(record?.value || 0) + 1;
-    await this.#temporaryStorage.put("temporaryKey", { id: "temporaryKey", value });
-    return value;
+    const task = this.#temporaryIdTask.then(async () => {
+      if (!this.#temporaryStorage) this.#temporaryStorage = defaultAdapter({ prefix: this.prefix, service: "temporaryKey" });
+      const record = await this.#temporaryStorage.get("temporaryKey");
+      let minimum = -Math.abs(Number(record?.value || 0));
+      for (const item of await this.adapter.getAll()) {
+        const key = this.keyOf(item);
+        if (typeof key === "number" && Number.isSafeInteger(key)) minimum = Math.min(minimum, key);
+      }
+      const value = minimum - 1;
+      if (!Number.isSafeInteger(value)) throw new RangeError("Temporary ID range exhausted");
+      await this.#temporaryStorage.put("temporaryKey", { id: "temporaryKey", value });
+      return value;
+    });
+    this.#temporaryIdTask = task.catch(() => {});
+    return task;
   }
 
   async push(id = null) {
@@ -1075,7 +1086,7 @@ class SessionService extends BaseService {
   }
 }
 
-const version = "1.7.9";
+const version = "1.7.10";
 
 const DEFAULT_PREFIX = "api";
 const DEFAULT_SESSION_KEY = `${DEFAULT_PREFIX}:session`;

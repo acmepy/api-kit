@@ -1,3 +1,5 @@
+- [x] 2026-12-14 — IDs temporales negativos sin colisiones al recargar/reservar altas concurrentes; src/client/services/base-service.js, pruebas y dist 1.7.10. Validación: 362/362 pruebas, Rollup, ESLint y diff correctos; tgz instalado en Sucursales, integración offline correcta. Sin commit/push/publicación.
+
 # Tareas
 
 - [x] 2026-11-16 — audit.services.js comprueba expiración del token SSE en heartbeat y elimina setTimeout de vencimiento y su limpieza; conserva diagnóstico hasExpirationTimer=false. tests/audit.test.js verifica token de 1s vencido y de 365d con heartbeat sin cierre inmediato. Validación: 18 pruebas dirigidas y 273/273 de suite completa, ESLint focalizado y Rollup correctos; dist regenerado. Sin cambios de login, cliente, duración de tokens ni instalación/publicación/despliegue.

@@ -45,7 +45,7 @@ describe("Client BaseService", () => {
     await service.save({ id: created.data.id, name: "Ana actualizada" }, { pending: false });
     await service.save({ id: "001", name: "Beto" }, { pending: false });
     assert.deepEqual(calls.map(call => [call.path, call.method]), [
-      ["/clientes", "POST"], ["/clientes/1", "PUT"], ["/clientes", "POST"],
+      ["/clientes", "POST"], ["/clientes/-1", "PUT"], ["/clientes", "POST"],
     ]);
     assert.equal(records[0].name, "Ana actualizada");
     assert.deepEqual((await service.pending()).data, []);
@@ -315,7 +315,7 @@ describe("Client BaseService", () => {
     assert.deepEqual(calls, [
       {
         path: "/clientes",
-        options: { method: "POST", query: {}, body: { id: 1, name: "Ana" } },
+        options: { method: "POST", query: {}, body: { id: -1, name: "Ana" } },
       },
     ]);
     assert.deepEqual(records, [{ id: 10, name: "Ana" }]);
