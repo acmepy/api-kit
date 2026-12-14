@@ -4,9 +4,9 @@ El objetivo es montar api-kit en una aplicación Koa y conservar el comportamien
 
 ## 1. Desacoplar el contexto de petición
 
-- [ ] Implementar `runWithContext(context, callback)` con `AsyncLocalStorage`, devolver el resultado del callback y actualizar sus consumidores y pruebas. Alinear también el tipo de retorno de `getContext()` con su comportamiento fuera de una petición. [Implementación](../src/server/context/request-context.js) · [Tipos públicos](../types/api-server.d.ts)
-- [ ] Inicializar el contexto en el middleware de cada framework. Conservar el ID de transacción, la IP, la URL original que usa la paginación y los datos de auditoría. Incorporar el usuario, la sesión y el tenant después de autenticar, mediante la API de cada integración. [Montaje actual](../src/server/api.js) · [Tenant](../src/server/context/tenant-context.js)
-- [ ] Verificar que las peticiones concurrentes conservan su propio ID, usuario y tenant, incluso al esperar operaciones asíncronas y al manejar errores.
+- [x] Implementar `runWithContext(context, callback)` con `AsyncLocalStorage`, devolver el resultado del callback y actualizar sus consumidores y pruebas. Alinear también el tipo de retorno de `getContext()` con su comportamiento fuera de una petición. [Implementación](../src/server/context/request-context.js) · [Tipos públicos](../types/api-server.d.ts)
+- [ ] Inicializar el contexto en el middleware de cada framework. Conservar el ID de transacción, la IP, la URL original que usa la paginación y los datos de auditoría. Incorporar el usuario, la sesión y el tenant después de autenticar, mediante la API de cada integración. Express ya lo hace en `expressContextMiddleware` y `syncAuthContext`; la parte de Koa se monta junto con el middleware en la tarea 3. [Montaje actual](../src/server/api.js) · [Tenant](../src/server/context/tenant-context.js)
+- [x] Verificar que las peticiones concurrentes conservan su propio ID, usuario y tenant, incluso al esperar operaciones asíncronas y al manejar errores.
 
 ## 2. Confirmar el soporte de IAM
 

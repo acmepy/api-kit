@@ -18,7 +18,7 @@ import { installOpenApiRoute, installPostmanRoute, installSchemaDocumentRoute } 
 import { installStaticFiles } from "./install/static-files.services.js";
 import { installUpdateRoutes, normalizeUpdateMounts } from "./install/updates.services.js";
 import { installPingRoute, installWelcomeRoute } from "./install/welcome.services.js";
-import { runWithContext } from "./context/request-context.js";
+import { expressContextMiddleware } from "./context/express-context.js";
 import { errorHandler } from "./http/error-handler.js";
 import { requestLogger, setLogging } from "./logger/index.js";
 import { normalizeAuthBackendConfig, normalizeGlobalAuth } from "./utils/normalize.js";
@@ -135,7 +135,7 @@ export async function createApi(conf = {}) {
       next();
     });
   }
-  mainRouter.use(runWithContext);
+  mainRouter.use(expressContextMiddleware);
   mainRouter.use(requestLogger);
   await installHttpMiddleware(mainRouter, config);
 

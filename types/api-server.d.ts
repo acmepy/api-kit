@@ -1,4 +1,4 @@
-export interface RequestContext { requestId?: string; txId?: string; tenantId?: string | number; user?: unknown; [key: string]: unknown; }
+export interface RequestContext { requestId?: string; txId?: string; tenantId?: string | number; user?: unknown; session?: unknown; audit?: { clientIp?: string; userId?: string | number | null; [key: string]: unknown }; baseUrl?: string; [key: string]: unknown; }
 export { createLogViewer, parseLogLine } from "./api-log-viewer";
 export type { LogViewerOptions, ParsedLogLine } from "./api-log-viewer";
 export interface ApiResponse<T = unknown> { ok: true; data: T; [key: string]: unknown; }
@@ -50,7 +50,7 @@ export interface UpdatesOptions { enabled?: boolean; mounts?: UpdateMount[]; }
 export interface CreateApiOptions { updates?: false | UpdatesOptions; tenant?: boolean | TenantConfig; modules?: unknown[]; models?: unknown[]; services?: unknown[]; routes?: RouteDefinition[]; [key: string]: unknown; }
 export interface ApiInstance { app: unknown; router: unknown; errorHandler: (...args: unknown[]) => unknown; modules: unknown; models: unknown; services: unknown; routes: RouteRegistry; schemas: unknown; events: unknown; audit: { sseClients(): unknown[] }; auth: unknown; close(): Promise<void>; }
 export function createApi(options?: CreateApiOptions): Promise<ApiInstance>;
-export function getContext(): RequestContext | undefined;
+export function getContext(): RequestContext | null;
 export function runWithContext<T>(context: RequestContext, callback: () => T): T;
 export type LogLevel = "trace" | "debug" | "info" | "warn" | "error";
 export type Logging = boolean | ((source: string, level: LogLevel, ...data: unknown[]) => unknown)

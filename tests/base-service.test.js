@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import yep from "yep";
 import { createTestSeq } from "./helpers/seq.js";
 import { BaseService, defineResource, NotFoundError, ValidationError, getContext, runWithContext } from "../src/server/index.js";
+import { createExpressRequestContext } from "../src/server/context/express-context.js";
 
 it("compares date components of composite update keys by instant and rejects actual key changes", async () => {
   const key = { fecInv: "2026-11-30T03:00:00.000Z", codBien: "AB01" };
@@ -390,11 +391,7 @@ function runInRequestContext(reqOverrides, callback) {
     ...reqOverrides,
   };
 
-  return new Promise((resolve, reject) => {
-    runWithContext(req, {}, () => {
-      Promise.resolve(callback()).then(resolve, reject);
-    });
-  });
+  return runWithContext(createExpressRequestContext(req), callback);
 }
 
 describe("BaseService details", () => {

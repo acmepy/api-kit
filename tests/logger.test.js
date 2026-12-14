@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createLogger, logger, LEVELS } from "logger";
 import { log, setLogging } from "../src/server/logger/index.js";
-import { runWithContext } from "../src/server/context/request-context.js";
+import { createRequestContext, runWithContext } from "../src/server/context/request-context.js";
 import { parseLogLine } from "../src/log-viewer/parser.js";
 
 test("log viewer reads SQL duration from actual logger-js output with quoted identifiers", t => {
@@ -43,7 +43,7 @@ test("structured logs preserve concurrent contexts and validation error details 
   setLogging({ error: (...args) => entries.push(args) });
   try {
     await Promise.all(["first", "second"].map(txId => new Promise(resolve => {
-      runWithContext({ headers: { "x-transaction-id": txId }, protocol: "http", get: () => "localhost", originalUrl: "/api/test" }, {}, async () => {
+      runWithContext(createRequestContext({ txId, clientIp: "127.0.0.1", baseUrl: `http://localhost/api/test` }), async () => {
         await new Promise(done => setImmediate(done));
         const error = Object.assign(new Error('Invalid "currency"\nSecond line'), {
           code: "VALIDATION_ERROR", errors: { RecibosDet: { codMoneda: "Requerido | Formato incorrecto" } }, details: { model: "RecibosDet" },

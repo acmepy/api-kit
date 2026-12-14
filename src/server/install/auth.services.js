@@ -2,7 +2,7 @@ import express from "express";
 import { RBAC } from "iam";
 import { SeqAdapter } from "iam/adapters";
 import { auth as iamAuth, can as iamCan } from "iam/express";
-import { getContext } from "../context/request-context.js";
+import { getContext, updateContext } from "../context/request-context.js";
 import { joinPaths } from "../utils/paths.js";
 import { normalizeMountPath, toIamStrategies } from "../utils/normalize.js";
 import { log } from "../logger/index.js";
@@ -103,11 +103,11 @@ export function createAuthorizer(resolveAuthContext) {
 }
 
 function setAuthContext(session) {
-  const ctx = getContext();
-  if (!ctx) return;
-  ctx.user = session.user;
-  ctx.session = session;
-  ctx.audit = { ...(ctx.audit || {}), userId: session.user?.id || null };
+  return updateContext((context) => ({
+    user: session.user,
+    session,
+    audit: { ...(context.audit || {}), userId: session.user?.id || null },
+  }));
 }
 
 function syncAuthContext(req, _res, next) {

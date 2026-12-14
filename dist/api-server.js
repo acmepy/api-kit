@@ -7,11 +7,11 @@ import yep from 'yep';
 import { Model, DataTypes, Op } from 'seq';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
-import { isIP } from 'node:net';
 import dayjs from 'dayjs';
 import fs, { readFileSync } from 'node:fs';
 import os from 'node:os';
 import AdmZip from 'adm-zip';
+import { isIP } from 'node:net';
 import { verifyJwt, auth, can } from 'iam/express';
 import { RBAC } from 'iam';
 import { SeqAdapter } from 'iam/adapters';
@@ -69,32 +69,31 @@ async function fileExists(filePath) {
   }
 }
 
-function normalizeIp(ip = "") {
-  const mapped = /^::ffff:(.+)$/i.exec(ip);
-  return mapped && isIP(mapped[1]) === 4 ? mapped[1] : ip;
-}
-
-function clientIp(req) {
-  return normalizeIp(req.ip || req.socket?.remoteAddress || "");
-}
-
 const storage = new AsyncLocalStorage();
 
-function runWithContext(req, res, next) {
-  const txId = req.headers["x-transaction-id"] || crypto.randomUUID();
-  const context = {
-    txId,
-    audit: {
-      clientIp: clientIp(req),
-      userId: req.user?.id || null,
-    },
-    baseUrl: `${req.protocol}://${req.get("host")}${req.originalUrl}`
+// Framework adapters build this shape; the storage itself knows nothing about HTTP.
+function createRequestContext({ txId, clientIp, baseUrl, userId } = {}) {
+  return {
+    txId: txId || crypto.randomUUID(),
+    audit: { clientIp: clientIp || "", userId: userId || null },
+    baseUrl,
   };
-  storage.run(context, () => {next();});
+}
+
+// Returns the callback result so callers no longer need to wrap it in a Promise.
+function runWithContext(context, callback) {
+  return storage.run(context, callback);
 }
 
 function getContext() {
   return storage.getStore() || null;
+}
+
+// Used after authentication to add the user, session and tenant to the active context.
+function updateContext(update) {
+  const context = storage.getStore();
+  if (!context) return null;
+  return Object.assign(context, typeof update === "function" ? update(context) : update);
 }
 
 function normalizeTenantConfig(tenant) {
@@ -2739,6 +2738,15 @@ function stringValue(value) {
   return value.trim();
 }
 
+function normalizeIp(ip = "") {
+  const mapped = /^::ffff:(.+)$/i.exec(ip);
+  return mapped && isIP(mapped[1]) === 4 ? mapped[1] : ip;
+}
+
+function clientIp(req) {
+  return normalizeIp(req.ip || req.socket?.remoteAddress || "");
+}
+
 let _logging = false;
 const requestStarts = new WeakMap();
 
@@ -3333,11 +3341,11 @@ function createAuthorizer(resolveAuthContext) {
 }
 
 function setAuthContext(session) {
-  const ctx = getContext();
-  if (!ctx) return;
-  ctx.user = session.user;
-  ctx.session = session;
-  ctx.audit = { ...(ctx.audit || {}), userId: session.user?.id || null };
+  return updateContext((context) => ({
+    user: session.user,
+    session,
+    audit: { ...(context.audit || {}), userId: session.user?.id || null },
+  }));
 }
 
 function syncAuthContext(req, _res, next) {
@@ -3678,6 +3686,19 @@ function installPingRoute({ mainRouter, routeRegistry, config }) {
   mainRouter.get(fullPath, (_req, res) => {res.json(ok({ pong: true }));});
 }
 
+function createExpressRequestContext(req) {
+  return createRequestContext({
+    txId: req.headers?.["x-transaction-id"],
+    clientIp: clientIp(req),
+    baseUrl: `${req.protocol}://${req.get("host")}${req.originalUrl}`,
+    userId: req.user?.id,
+  });
+}
+
+function expressContextMiddleware(req, _res, next) {
+  return runWithContext(createExpressRequestContext(req), next);
+}
+
 function errorHandler(err, req, res, _next) {
   if (res.headersSent) return;
 
@@ -3805,7 +3826,7 @@ async function createApi(conf = {}) {
       next();
     });
   }
-  mainRouter.use(runWithContext);
+  mainRouter.use(expressContextMiddleware);
   mainRouter.use(requestLogger);
   await installHttpMiddleware(mainRouter, config);
 
@@ -4266,7 +4287,7 @@ function viewerBrowser() {
   entries();
 }
 
-const version = "1.7.8";
+const version = "1.7.9";
 
 /** Standalone Express router: the host chooses its mount point and authorization. */
 function createLogViewer(options = {}) {

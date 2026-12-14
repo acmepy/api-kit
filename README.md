@@ -246,6 +246,8 @@ const seq = new Seq({ adapter, logging: logger, getContext });
 
 Esto requiere una version de `seq` que implemente la opcion `getContext`. El identificador se consulta al emitir cada log y se agrega como JSON al final del mensaje, compatible con el visor de logs. Fuera de una peticion, como durante `seq.sync()` al iniciar, no se agrega un `txId`. `createApi()` no modifica la configuracion de logging de la instancia de `seq` recibida.
 
+El contexto de peticion no depende de Express. `createApi()` lo inicializa en su middleware con el `txId`, la IP, la URL original que usan los enlaces de paginacion y la auditoria; despues de autenticar agrega `user`, `session` y `tenantId`. `runWithContext(context, callback)` ejecuta un callback dentro de ese contexto y devuelve su resultado, de modo que cualquier integracion puede establecerlo. Fuera de una peticion `getContext()` devuelve `null`.
+
 `createApi()` devuelve:
 
 - `app`: instancia Express.
