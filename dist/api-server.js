@@ -3510,7 +3510,7 @@ async function uploadUpdate(req, res, mount) {
     const metadata = JSON.parse(await json.text());
     if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return fail(400, "La metadata debe ser un objeto JSON");
   } catch { return fail(400, "Metadata JSON inválida"); }
-  const files = [[apk, mount.android?.apk ?? apk.name], [json, mount.android?.metadata ?? json.name]];
+  const files = [[apk, apk.name], [json, json.name]];
   await mkdir(mount.root, { recursive: true });
   const staging = await mkdtemp(path.join(mount.root, ".upload-"));
   try {
@@ -4287,7 +4287,7 @@ function viewerBrowser() {
   entries();
 }
 
-const version = "1.7.11";
+const version = "1.7.12";
 
 /** Standalone Express router: the host chooses its mount point and authorization. */
 function createLogViewer(options = {}) {

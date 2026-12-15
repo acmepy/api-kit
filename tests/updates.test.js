@@ -215,12 +215,22 @@ it("discovers authenticated Android endpoints in OpenAPI/schema and checks and d
     schema: { auth: true, permission: false }, openapi: { auth: true, permission: false },
   });
   const form = new FormData();
-  form.append("apk", new Blob(["APK CONTENT"]), "app-release-v20.apk");
-  form.append("json", new Blob(['{"elements":[{"versionCode":20}]}']), "build-metadata.json");
+  form.append("apk", new Blob(["APK CONTENT"]), "release.apk");
+  form.append("json", new Blob(['{"elements":[{"versionCode":20}]}']), "release.json");
   const uploaded = await fetch(`${url}${mountPath}/upload`, { method: "POST", body: form });
   assert.equal(uploaded.status, 200);
   assert.deepEqual(await uploaded.json(), { ok: true, data: { apk: "release.apk", json: "release.json" } });
-  assert.equal((await fetch(`${url}${mountPath}/app-release-v20.apk`)).status, 404);
+  for (const content of ["JAVA APK", "JAVA UPDATED APK"]) {
+    const legacy = new FormData();
+    legacy.append("apk", new Blob([content]), "legacy-android.apk");
+    legacy.append("json", new Blob(['{"elements":[{"versionCode":5}]}']), "legacy-metadata.json");
+    const response = await fetch(`${url}${mountPath}/upload`, { method: "POST", body: legacy });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { ok: true, data: { apk: "legacy-android.apk", json: "legacy-metadata.json" } });
+    assert.equal(await (await fetch(`${url}${mountPath}/legacy-android.apk`)).text(), content);
+    assert.equal((await (await fetch(`${url}${mountPath}/legacy-metadata.json`)).json()).elements[0].versionCode, 5);
+    assert.equal(await (await fetch(`${url}${mountPath}/release.apk`)).text(), "APK CONTENT");
+  }
   const invalid = new FormData();
   invalid.append("apk", new Blob(["WRONG"]), "other.exe");
   invalid.append("json", new Blob(['{}']), "release.json");
