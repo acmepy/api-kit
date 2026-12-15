@@ -3567,12 +3567,13 @@ function normalizeUpdateMounts(updates, baseDir) {
     if (paths.has(mountPath)) throw new ConfigError(`Montaje de updates repetido: ${mountPath}`);
     if (mount.index !== undefined && typeof mount.index !== "boolean") throw new ConfigError("updates.index debe ser booleano");
     if (mount.upload !== undefined && typeof mount.upload !== "boolean") throw new ConfigError("updates.upload debe ser booleano");
+    if (mount.auth !== undefined && typeof mount.auth !== "boolean") throw new ConfigError("updates.auth debe ser booleano");
     const android = mount.android;
     if (android !== undefined && (!android || typeof android !== "object" || Array.isArray(android)
       || !["metadata", "apk"].every(key => typeof android[key] === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(android[key]))
       || !android.metadata.endsWith(".json") || !android.apk.endsWith(".apk"))) throw new ConfigError("updates.android requiere nombres de archivo metadata (.json) y apk (.apk)");
     paths.add(mountPath);
-    return { mountPath, root: path.resolve(baseDir, mount.root), index: mount.index === true, upload: mount.upload === true, ...(android && { android: { ...android } }) };
+    return { mountPath, root: path.resolve(baseDir, mount.root), index: mount.index === true, upload: mount.upload === true, auth: mount.auth !== false, ...(android && { android: { ...android } }) };
   }).sort((a, b) => b.mountPath.length - a.mountPath.length);
 }
 
@@ -3582,7 +3583,7 @@ function installUpdateRoutes(router, mounts, authorize, routeRegistry, strategie
       module: "updates", operationId: `updates.${mount.mountPath}.${operation}`, serviceMethod: operation,
       method, expressPath: `${mount.mountPath === "/" ? "" : mount.mountPath}/${file}`,
       openApiPath: `${mount.mountPath === "/" ? "" : mount.mountPath}/${file}`,
-      auth: { required: true, strategies }, permissions: [], summary: operation,
+      auth: { required: operation === "upload" || mount.auth, strategies }, permissions: [], summary: operation,
       responses, requestBody, updateMount: { mountPath: mount.mountPath, ...(mount.android && { android: mount.android }) },
     });
     if (mount.android) {
@@ -3593,10 +3594,12 @@ function installUpdateRoutes(router, mounts, authorize, routeRegistry, strategie
       required: true, content: { "multipart/form-data": { schema: { type: "object", required: ["apk", "json"], properties: { apk: { type: "string", format: "binary" }, json: { type: "string", format: "binary" } } } } },
     });
     const files = express.static(mount.root, { index: false, redirect: false, dotfiles: "ignore", fallthrough: false });
+    const readAccess = authorize({ auth: { required: mount.auth } });
+    const uploadAccess = authorize({ auth: { required: true } });
     router.use(mount.mountPath, (req, res, next) => {
       if (["GET", "HEAD"].includes(req.method) && /\.apk$/i.test(req.path)) traceApkDownload(req, res, mount);
       next();
-    }, authorize({ auth: { required: true } }), async (req, res, next) => {
+    }, (req, res, next) => (mount.upload && /^\/upload\/?$/.test(req.path) ? uploadAccess : readAccess)(req, res, next), async (req, res, next) => {
       if (["GET", "HEAD"].includes(req.method)) {
         if (req.path === "/assets/bootstrap.min.css") return res.type("css").send(bootstrapStylesheet);
         if (req.path === "/assets/viewer.css") return res.type("css").send(stylesheet);
@@ -4287,7 +4290,7 @@ function viewerBrowser() {
   entries();
 }
 
-const version = "1.7.12";
+const version = "1.7.13";
 
 /** Standalone Express router: the host chooses its mount point and authorization. */
 function createLogViewer(options = {}) {

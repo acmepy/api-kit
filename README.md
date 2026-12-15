@@ -120,7 +120,22 @@ const api = await createApi({
 
 `root` se resuelve respecto de `baseDir`. `mountPath` es independiente de `basePath`: por ejemplo, un APK se descarga desde `/actualizaciones/android/app.apk`. Se admiten GET, HEAD y descargas parciales. Con `index: true`, cada directorio muestra un listado de archivos y subdirectorios; por defecto no hay listado. Las rutas no tienen fallback de SPA.
 
-Todos los montajes requieren autenticacion mediante las estrategias configuradas en `auth` (por ejemplo, Bearer o Basic), tanto para listar como para descargar archivos. No requieren permisos adicionales de recursos. Sin credenciales validas, o sin `auth` configurado, responden `401`. Los enlaces del indice no incluyen tokens: un cliente Bearer debe enviar el encabezado `Authorization` en cada descarga; con Basic, el navegador puede reutilizar las credenciales. Este modulo solo sirve archivos; no interpreta versiones ni protocolos de actualizacion.
+Por defecto, los montajes requieren autenticacion mediante las estrategias configuradas en `auth` (por ejemplo, Bearer o Basic), tanto para listar como para descargar archivos. No requieren permisos adicionales de recursos. Sin credenciales validas, o sin `auth` configurado, responden `401`. Los enlaces del indice no incluyen tokens: un cliente Bearer debe enviar el encabezado `Authorization` en cada descarga; con Basic, el navegador puede reutilizar las credenciales. Este modulo solo sirve archivos; no interpreta versiones ni protocolos de actualizacion.
+
+Para permitir descargas desde navegadores sin autenticacion, configura `auth: false` en el montaje:
+
+```js
+{
+  mountPath: "/installers/android",
+  root: "./installers/android",
+  auth: false,
+  index: true,
+  upload: true,
+  android: { metadata: "output-metadata.json", apk: "app-debug.apk" },
+}
+```
+
+Esto hace publicos el listado, los archivos (incluida la metadata), HEAD, las descargas parciales y los assets de la pagina. Funciona tambien sin configurar IAM para esas lecturas. La pagina y el POST de `/upload` siguen exigiendo autenticacion, aunque el montaje tenga `auth: false`; sin IAM responden `401`. OpenAPI distingue las operaciones publicas de la subida protegida. Omitir `auth` o usar `auth: true` conserva el comportamiento autenticado. Esta opcion permite descargar desde el navegador; los metodos Android de client/Vue mantienen su uso de la sesion del cliente.
 
 Con `upload: true`, `GET /actualizaciones/android/upload` muestra el formulario y `POST` en esa misma URL recibe `multipart/form-data` con exactamente dos archivos: `apk` y `json`. La subida tambien requiere autenticacion, sin permisos adicionales. Por defecto esta deshabilitada. El formulario usa las credenciales Basic del navegador; para Bearer se envia `Authorization` desde el cliente que realiza la peticion.
 

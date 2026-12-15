@@ -42,6 +42,42 @@ const mounts = [
   { mountPath: "/actualizaciones/electron", root: "./electron", index: false },
 ];
 
+it("allows anonymous installer reads per mount while always authenticating uploads", async t => {
+  for (const auth of [undefined, false]) {
+    const { url, baseDir } = await fixture(t, { enabled: true, mounts: [
+      { ...mounts[0], auth: false, upload: true, android: { apk: "app.apk", metadata: "metadata.json" } },
+      { ...mounts[1], auth: true },
+    ] }, auth, { openapi: { auth: true, permission: false } });
+    await writeFile(path.join(baseDir, "android/metadata.json"), '{"elements":[{"versionCode":2}]}');
+    for (const target of ["/", "/app.apk", "/metadata.json", "/assets/bootstrap.min.css", "/assets/viewer.css"]) {
+      assert.equal((await globalThis.fetch(`${url}/actualizaciones/android${target}`)).status, 200);
+    }
+    const head = await globalThis.fetch(`${url}/actualizaciones/android/app.apk`, { method: "HEAD" });
+    assert.equal(head.status, 200);
+    assert.equal(head.headers.get("content-length"), "7");
+    const range = await globalThis.fetch(`${url}/actualizaciones/android/app.apk`, { headers: { Range: "bytes=1-3" } });
+    assert.equal(range.status, 206);
+    assert.equal(await range.text(), "NDR");
+    for (const target of ["/upload", "/upload/"]) {
+      assert.equal((await globalThis.fetch(`${url}/actualizaciones/android${target}`)).status, 401);
+      assert.equal((await globalThis.fetch(`${url}/actualizaciones/android${target}`, { method: "POST" })).status, 401);
+    }
+    assert.equal((await globalThis.fetch(`${url}/actualizaciones/electron/app.exe`)).status, 401);
+    if (auth !== false) {
+      assert.equal((await fetch(`${url}/actualizaciones/android/upload`)).status, 200);
+      const form = new FormData();
+      form.append("apk", new Blob(["APK"]), "new.apk");
+      form.append("json", new Blob(['{}']), "new.json");
+      assert.equal((await fetch(`${url}/actualizaciones/android/upload`, { method: "POST", body: form })).status, 200);
+      const doc = await (await fetch(`${url}/api/openapi.json`)).json();
+      assert.equal(doc.paths["/actualizaciones/android/app.apk"].get.security, undefined);
+      assert.equal(doc.paths["/actualizaciones/android/metadata.json"].get.security, undefined);
+      assert.equal(doc.paths["/actualizaciones/android/app.apk"].get.responses[401], undefined);
+      assert.deepEqual(doc.paths["/actualizaciones/android/upload"].post.security, [{ bearerAuth: [] }, { basicAuth: [] }]);
+    }
+  }
+});
+
 it("respects proxy trust and logs forwarded and connection addresses separately", async t => {
   for (const trustProxy of [true, false]) {
     const events = [];
@@ -204,6 +240,7 @@ it("validates update mounts and resolves relative roots against baseDir", () => 
     { enabled: true, mounts: [mounts[0], mounts[0]] },
     { enabled: true, mounts: [{ mountPath: "/updates", root: "files", index: "true" }] },
     { enabled: true, mounts: [{ mountPath: "/updates", root: "files", upload: "true" }] },
+    { enabled: true, mounts: [{ mountPath: "/updates", root: "files", auth: "false" }] },
     { enabled: true, mounts: [{ mountPath: "/updates", root: "files", android: { metadata: "../metadata.json", apk: "app.apk" } }] },
   ]) assert.throws(() => normalizeUpdateMounts(config, base));
 });
