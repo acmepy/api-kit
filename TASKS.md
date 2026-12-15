@@ -1,3 +1,5 @@
+- [X] 2026-12-15 ? Subida APK/JSON acepta nombres libres y publica con nombres Android configurados; src/server/install/update-upload.js, tests/updates.test.js, README y dist. Validacion: 11 pruebas dirigidas, 362/362 completas, Rollup, ESLint y diff correctos; sin instalar, commit, push ni desplegar.
+
 - [x] 2026-12-14 — IDs temporales negativos sin colisiones al recargar/reservar altas concurrentes; src/client/services/base-service.js, pruebas y dist 1.7.10. Validación: 362/362 pruebas, Rollup, ESLint y diff correctos; tgz instalado en Sucursales, integración offline correcta. Sin commit/push/publicación.
 
 # Tareas

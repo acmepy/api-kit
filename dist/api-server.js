@@ -3503,7 +3503,6 @@ async function uploadUpdate(req, res, mount) {
   const apk = form.get("apk");
   const json = form.get("json");
   if ([...form.keys()].length !== 2 || !apk || !json || typeof apk === "string" || typeof json === "string") return fail(400, "Se requiere un APK y un JSON, en los campos apk y json");
-  if (mount.android && (apk.name !== mount.android.apk || json.name !== mount.android.metadata)) return fail(400, `Se requieren los archivos ${mount.android.apk} y ${mount.android.metadata}`);
   for (const [file, extension] of [[apk, ".apk"], [json, ".json"]]) {
     if (!file.size || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(file.name) || path.extname(file.name).toLowerCase() !== extension) return fail(400, "Nombre o extensión de archivo inválido");
   }
@@ -3511,17 +3510,18 @@ async function uploadUpdate(req, res, mount) {
     const metadata = JSON.parse(await json.text());
     if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return fail(400, "La metadata debe ser un objeto JSON");
   } catch { return fail(400, "Metadata JSON inválida"); }
+  const files = [[apk, mount.android?.apk ?? apk.name], [json, mount.android?.metadata ?? json.name]];
   await mkdir(mount.root, { recursive: true });
   const staging = await mkdtemp(path.join(mount.root, ".upload-"));
   try {
-    for (const file of [apk, json]) await writeFile(path.join(staging, file.name), Buffer.from(await file.arrayBuffer()));
+    for (const [file, name] of files) await writeFile(path.join(staging, name), Buffer.from(await file.arrayBuffer()));
     // Publicar la metadata al final, después de completar la escritura del APK.
-    for (const file of [apk, json]) await rename(path.join(staging, file.name), path.join(mount.root, file.name));
+    for (const [, name] of files) await rename(path.join(staging, name), path.join(mount.root, name));
   } finally {
-    for (const file of [apk, json]) await unlink(path.join(staging, file.name)).catch(error => { if (error.code !== "ENOENT") throw error; });
+    for (const [, name] of files) await unlink(path.join(staging, name)).catch(error => { if (error.code !== "ENOENT") throw error; });
     await rmdir(staging);
   }
-  return res.json({ ok: true, data: { apk: apk.name, json: json.name } });
+  return res.json({ ok: true, data: { apk: files[0][1], json: files[1][1] } });
 }
 
 const assets$1 = new URL("./assets/", import.meta.url);
@@ -4287,7 +4287,7 @@ function viewerBrowser() {
   entries();
 }
 
-const version = "1.7.10";
+const version = "1.7.11";
 
 /** Standalone Express router: the host chooses its mount point and authorization. */
 function createLogViewer(options = {}) {
