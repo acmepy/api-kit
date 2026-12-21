@@ -660,6 +660,24 @@ El cliente devuelve los resumenes con errores de fila sin lanzar una excepcion; 
 
 ## Filtros y Paginacion
 
+Al extender un servicio del servidor, `list()` acepta un `where` nativo de Seq, incluyendo agrupaciones `Op.or` y `Op.and`:
+
+```js
+import { BaseService } from "api/server";
+import { Op } from "seq";
+
+class SucursalesService extends BaseService {
+  async list(args = {}) {
+    return super.list({
+      ...args,
+      where: { [Op.or]: [{ codSucursal: "01" }, { codSucursal: "02" }] },
+    });
+  }
+}
+```
+
+Tambien puede llamarse `super.list({ where })` sin `query`; se aplican la pagina y el limite predeterminados. Si hay filtros en `query`, se combinan con el `where` adicional mediante `AND`, conservando la validacion de esos filtros, el conteo, las asociaciones, la transaccion y el aislamiento por tenant. `where` es un argumento interno del servicio; no se toma directamente del body ni de los parametros HTTP.
+
 ### Claves primarias compuestas
 
 En recursos principales con varios atributos `primaryKey: true`, las rutas `GET`, `PUT` y `DELETE` usan `:id` para el primer componente (segun el orden de declaracion) y query params para los restantes. Para una PK `{ id, codSucursal }`:

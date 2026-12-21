@@ -57,14 +57,15 @@ export class BaseService {
     return this.#services;
   }
 
-  async list({ params, query, body, transaction = null } = {}) {
+  async list({ params, query, body, where: extraWhere, transaction = null } = {}) {
     await this.#checkTenantQuery(this.#model, query);
     const context = getContext();
     const page = Math.max(1, parseInt(query?.page, 10) || 1);
     const maxSize = this.#config.maxSize || 100;
     const limit = Math.min(maxSize, Math.max(1, parseInt(query?.limit, 10) || maxSize));
     const offset = (page - 1) * limit;
-    const where = await this.#buildWhere(query);
+    const queryWhere = await this.#buildWhere(query);
+    const where = extraWhere ? { [Op.and]: [queryWhere, extraWhere] } : queryWhere;
     const include = this.#model.getAssociationIncludes();
     const { count, rows } = await this.#model.findAndCountAll({ where, limit, offset, order: this.#config.defaultOrder || [], include: include.length ? include : undefined, distinct: Boolean(include.length), plain: true, ...(transaction && { transaction }) });
     const pages = Math.ceil(count / limit);

@@ -18,7 +18,7 @@ export type { ImportColumn, ImportSummary, ImportResponse } from "./api-client";
 export function createExportPdfTemplate(options?: { title?: string; columns?: ExportColumn[]; data?: Record<string, unknown>[] }): Record<string, unknown>;
 export class BaseService<T = Record<string, unknown>> {
   constructor(options?: Record<string, unknown>);
-  list(options?: Record<string, unknown>): Promise<T[]>;
+  list(options?: { params?: Record<string, unknown>; query?: Record<string, unknown>; body?: unknown; where?: Record<PropertyKey, unknown>; transaction?: unknown }): Promise<{ data: T[]; pagination: Record<string, unknown> }>;
   get(id: string | number, options?: Record<string, unknown>): Promise<T>;
   create(data: Partial<T>, options?: Record<string, unknown>): Promise<T>;
   update(id: string | number, data: Partial<T>, options?: Record<string, unknown>): Promise<T>;

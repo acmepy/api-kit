@@ -1,6 +1,7 @@
 import { it } from "node:test";
 import assert from "node:assert/strict";
-import { createApi, getContext } from "../src/server/index.js";
+import { createApi, getContext, runWithContext } from "../src/server/index.js";
+import { Op } from "seq";
 import { createTestSeq } from "./helpers/seq.js";
 import { createApiClient } from "../src/client/index.js";
 import { createApiVue, useApiService } from "../src/vue/index.js";
@@ -59,6 +60,12 @@ it("tenant CRUD and nested details isolate data, reject forged tenant fields and
   assert.equal(a.data.items[0].cantidad, 2);
   const lists = await Promise.all([one, two].map(session => request("GET", "/facturas", undefined, session.token)));
   assert.deepEqual(lists.map(res => res.data.map(row => row.nombre)), [["Uno"], ["Dos"]]);
+  const restricted = await runWithContext({ tenantId: 1 }, () => api.services.get("facturas").list({
+    where: { [Op.or]: [{ id: a.data.id }, { id: b.data.id }] },
+  }));
+  assert.deepEqual(restricted.data.map(row => row.nombre), ["Uno"]);
+  assert.equal(restricted.pagination.total, 1);
+  assert.equal(restricted.data[0].items[0].cantidad, 2);
   const exports = await Promise.all([one, two].map(async session => {
     const res = await fetch(`${base}/facturas/export`, { headers: { Authorization: `Bearer ${session.token}` } });
     assert.equal(res.status, 200);

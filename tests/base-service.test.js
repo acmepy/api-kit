@@ -1,6 +1,7 @@
 import { describe, it, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import yep from "yep";
+import { Op } from "seq";
 import { createTestSeq } from "./helpers/seq.js";
 import { BaseService, defineResource, NotFoundError, ValidationError, getContext, runWithContext } from "../src/server/index.js";
 import { createExpressRequestContext } from "../src/server/context/express-context.js";
@@ -72,6 +73,40 @@ describe("BaseService list filters", () => {
 
     assert.equal(result.pagination.total, 2);
     assert.deepEqual(result.data.map((item) => item.name), ["Basic", "Plus"]);
+  });
+
+  it("accepts only a native Seq where with OR and nested AND groups", async () => {
+    const where = { [Op.or]: [
+      { name: "Basic" },
+      { [Op.and]: [{ active: false }, { price: { [Op.gte]: 30 } }] },
+    ] };
+    const result = await service.list({ where });
+    assert.deepEqual(result.data.map(row => row.name), ["Basic", "Legacy"]);
+    assert.equal(result.pagination.total, 2);
+    assert.equal(result.pagination.limit, 100);
+  });
+
+  it("ANDs query and native where without overriding filters, including conflicts on one attribute", async () => {
+    const where = { [Op.or]: [{ name: "Basic" }, { name: "Legacy" }] };
+    const result = await service.list({ query: { active: "true" }, where });
+    assert.deepEqual(result.data.map(row => row.name), ["Basic"]);
+    assert.equal(result.pagination.total, 1);
+    const conflict = await service.list({ query: { active: "true" }, where: { active: false } });
+    assert.deepEqual(conflict.data, []);
+    assert.equal(conflict.pagination.total, 0);
+    await assert.rejects(service.list({ query: { price: "invalid" }, where }), { name: "ValidationError" });
+  });
+
+  it("counts and paginates the restricted rows using the active transaction", async () => {
+    const where = { [Op.or]: [{ name: "Basic" }, { name: "Plus" }] };
+    const result = await service.model.seq.transaction(async transaction => {
+      const result = await service.list({ where, query: { page: "2", limit: "1" }, transaction });
+      return result;
+    });
+    assert.deepEqual(result.data.map(row => row.name), ["Plus"]);
+    assert.equal(result.pagination.total, 2);
+    assert.equal(result.pagination.pages, 2);
+    assert.equal(result.pagination.offset, 1);
   });
 
   it("defaults to 100 records per page without maxSize or limit", async () => {
