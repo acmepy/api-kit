@@ -255,7 +255,7 @@ export class BaseService<T extends ServiceRecord = ServiceRecord> {
   applyData(data: ChangeEvent): Promise<void>;
   nextTemporaryId(): Promise<number>;
   push(id?: ServiceId | null): Promise<PushResponse>;
-  pushOne(record: T): Promise<PushResult>;
+  pushOne(record: T): Promise<PushResult | { ok: true; data: T }>;
   validate(data: Partial<T>, operation?: string): Promise<Partial<T>>;
   validateAt(field: string, data?: Partial<T>, operation?: string): Promise<unknown>;
   validateDetail(detail: string, data?: Record<string, unknown>, operation?: string): Promise<Record<string, unknown>>;

@@ -3,6 +3,29 @@ import assert from "node:assert/strict";
 import { BaseService } from "../src/client/services/base-service.js";
 
 describe("Client BaseService", () => {
+  it("returns the pending record after two seconds and stores the late confirmation", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const records = [];
+    let finish;
+    const response = new Promise(resolve => { finish = resolve; });
+    let complete;
+    const completed = new Promise(resolve => { complete = resolve; });
+    const service = new BaseService({
+      name: "clientes", createAdapter: () => memoryAdapter(records),
+      operations: { create: { path: "/clientes", method: "POST" } },
+      client: { connected: () => true, request: () => response, beginSync: () => ({ update() {}, complete }) },
+    });
+    const record = { id: -1, name: "Ana", pending: true, operation: "create" };
+    await service.adapter.add(record);
+    const sending = service.pushOne(record);
+    t.mock.timers.tick(2000);
+    assert.deepEqual(await sending, { ok: true, data: record });
+    assert.deepEqual(records, [record]);
+    finish({ ok: true, data: { id: 42, name: "Ana" } });
+    await completed;
+    assert.deepEqual(records, [{ id: 42, name: "Ana" }]);
+  });
+
   for (const operation of ["create", "update", "remove"]) {
     it(`keeps an online ${operation} in cache by default after HTTP 500`, async () => {
       const records = operation === "create" ? [] : [{ id: 42, name: "Ana" }];

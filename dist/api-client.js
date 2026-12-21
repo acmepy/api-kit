@@ -621,14 +621,23 @@ class BaseService {
   async pushOne(record) {
     if (!this.cache) throw new Error("El servicio sin cache no admite pendientes");
     const sync = this.client.beginSync?.(this.name, "upload");
-    try {
-      sync?.update({ status: "uploading", total: 1 });
-      const result = await this.#pushOne(record);
+    sync?.update({ status: "uploading", total: 1 });
+    const upload = this.#pushOne(record).then(result => {
       sync?.complete({ count: 1, total: 1, succeeded: result.ok ? 1 : 0, failed: result.ok ? 0 : 1 });
       return result;
-    } catch (error) {
+    }).catch(error => {
       sync?.fail(error);
       throw error;
+    });
+
+    let timer;
+    try {
+      const timeout = new Promise(resolve => {
+        timer = setTimeout(() => resolve({ ok: true, data: record }), 2000);
+      });
+      return await Promise.race([upload, timeout]);
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -1086,7 +1095,7 @@ class SessionService extends BaseService {
   }
 }
 
-const version = "1.7.15";
+const version = "1.7.16";
 
 const DEFAULT_PREFIX = "api";
 const DEFAULT_SESSION_KEY = `${DEFAULT_PREFIX}:session`;
