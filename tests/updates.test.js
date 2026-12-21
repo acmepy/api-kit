@@ -42,6 +42,61 @@ const mounts = [
   { mountPath: "/actualizaciones/electron", root: "./electron", index: false },
 ];
 
+it("delegates scoped query tokens to IAM and redacts URLs without enabling query auth on uploads or other routes", async t => {
+  const logs = [];
+  const { url, baseDir, api } = await fixture(t, { enabled: true, mounts: [
+    { ...mounts[0], tokenInQuery: true, upload: true, android: { apk: "app.apk", metadata: "metadata.json" } },
+    mounts[1],
+  ] }, undefined, {
+    openapi: { auth: true, permission: false },
+    logging: (_source, _level, ...args) => logs.push(JSON.parse(args.at(-1))),
+  });
+  await writeFile(path.join(baseDir, "android/metadata.json"), '{"elements":[{"versionCode":2}]}');
+  const login = await globalThis.fetch(`${url}/api/login`, { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username: "admin", password: "1234" }),
+  });
+  assert.equal(login.status, 200);
+  const { data: session } = await login.json();
+  const query = `?token=${encodeURIComponent(session.token)}`;
+  const apkUrl = `${url}/actualizaciones/android/app.apk`;
+  assert.equal((await globalThis.fetch(apkUrl)).status, 401);
+  assert.equal(await (await globalThis.fetch(apkUrl + query)).text(), "ANDROID");
+  assert.equal((await globalThis.fetch(apkUrl + query, { method: "HEAD" })).status, 200);
+  const range = await globalThis.fetch(apkUrl + query, { headers: { Range: "bytes=0-2" } });
+  assert.equal(range.status, 206);
+  assert.equal(await range.text(), "AND");
+  assert.equal((await globalThis.fetch(`${url}/actualizaciones/android/metadata.json${query}`)).status, 200);
+  assert.equal((await globalThis.fetch(`${url}/actualizaciones/electron/app.exe${query}`)).status, 401);
+  assert.equal((await globalThis.fetch(`${url}/api/session${query}`)).status, 401);
+  for (const method of ["GET", "HEAD", "POST"]) {
+    assert.equal((await globalThis.fetch(`${url}/actualizaciones/android/upload${query}`, { method })).status, 401);
+  }
+  assert.equal((await globalThis.fetch(apkUrl + query, { headers: { Authorization: "Bearer invalid-header" } })).status, 401);
+  assert.equal((await globalThis.fetch(`${apkUrl}?token=invalid-query`, { headers: { Authorization: `Bearer ${session.token}` } })).status, 200);
+  assert.equal((await globalThis.fetch(`${apkUrl}${query}&token=${encodeURIComponent(session.token)}`)).status, 401);
+  assert.equal((await globalThis.fetch(`${apkUrl}?%74oken=${encodeURIComponent(session.token)}`)).status, 200);
+  const unsatisfiable = await globalThis.fetch(apkUrl + query, { headers: { Range: "bytes=100-200" } });
+  assert.equal(unsatisfiable.status, 416);
+  assert.ok(logs.some(entry => entry.type === "http.error" && entry.path.includes("token=[REDACTED]")));
+  const doc = await (await fetch(`${url}/api/openapi.json`)).json();
+  assert.deepEqual(doc.components.securitySchemes.queryToken, {
+    type: "apiKey", in: "query", name: "token", description: "JWT de sesion. Solo GET/HEAD; Authorization tiene prioridad.",
+  });
+  assert.ok(doc.paths["/actualizaciones/android/app.apk"].get.security.some(item => item.queryToken));
+  assert.ok(doc.paths["/actualizaciones/android/metadata.json"].get.security.some(item => item.queryToken));
+  assert.equal(doc.paths["/actualizaciones/android/upload"].post.security.some(item => item.queryToken), false);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 2 * 60 * 60 * 1000 });
+  try {
+    assert.equal((await globalThis.fetch(apkUrl + query)).status, 401);
+  } finally { t.mock.timers.reset(); }
+  assert.equal((await globalThis.fetch(apkUrl + query)).status, 200);
+  await api.auth.adapter.deactivateSession(session.id);
+  assert.equal((await globalThis.fetch(apkUrl + query)).status, 401);
+  const serialized = JSON.stringify(logs);
+  for (const secret of [session.token, "invalid-query"]) assert.equal(serialized.includes(secret), false);
+  assert.ok(logs.some(entry => entry.type === "request" && entry.path.includes("token=[REDACTED]")));
+});
+
 it("allows anonymous installer reads per mount while always authenticating uploads", async t => {
   for (const auth of [undefined, false]) {
     const { url, baseDir } = await fixture(t, { enabled: true, mounts: [
@@ -241,6 +296,7 @@ it("validates update mounts and resolves relative roots against baseDir", () => 
     { enabled: true, mounts: [{ mountPath: "/updates", root: "files", index: "true" }] },
     { enabled: true, mounts: [{ mountPath: "/updates", root: "files", upload: "true" }] },
     { enabled: true, mounts: [{ mountPath: "/updates", root: "files", auth: "false" }] },
+    { enabled: true, mounts: [{ mountPath: "/updates", root: "files", tokenInQuery: "true" }] },
     { enabled: true, mounts: [{ mountPath: "/updates", root: "files", android: { metadata: "../metadata.json", apk: "app.apk" } }] },
   ]) assert.throws(() => normalizeUpdateMounts(config, base));
 });

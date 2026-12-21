@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="es" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Ejemplo de descarga con token</title>
+  <link rel="stylesheet" href="/api/dist/assets/bootstrap.min.css">
+  <link rel="stylesheet" href="/api/dist/assets/viewer.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <header class="navbar border-bottom px-3 px-lg-4"><span class="navbar-brand">Instaladores · Ejemplo</span></header>
+  <main class="container-fluid px-3 px-lg-4 py-4">
+    <section class="card mb-4"><div class="card-body">
+      <h1 class="h6">Descargar desde el navegador con token</h1>
+      <p class="text-secondary mb-2">Inicia sesión para generar enlaces protegidos al APK y su metadata.</p>
+      <p class="mb-0">Primero publica <code>app-debug.apk</code> y <code>output-metadata.json</code> desde el <a href="/installers/android/upload">formulario de subida</a> (Basic Auth: admin / 1234). Este ejemplo no incluye un APK.</p>
+    </div></section>
+    <section class="card mb-4"><div class="card-body">
+      <form id="login-form" class="row g-3 align-items-end">
+        <div class="col-12 col-md-5"><label class="form-label small" for="username">Usuario</label><input id="username" name="username" class="form-control form-control-sm" value="admin" autocomplete="username" required></div>
+        <div class="col-12 col-md-5"><label class="form-label small" for="password">Contraseña</label><input id="password" name="password" class="form-control form-control-sm" type="password" value="1234" autocomplete="current-password" required></div>
+        <div class="col-12 col-md-2"><button class="btn btn-outline-success btn-sm w-100" type="submit">Generar enlaces</button></div>
+      </form>
+      <p id="status" class="small text-secondary mt-3 mb-0" role="status" aria-live="polite">Usa las credenciales del servidor de ejemplo.</p>
+    </div></section>
+    <section id="downloads" class="card" hidden><div class="card-body">
+      <h2 class="h6">Descargas protegidas</h2>
+      <div class="d-flex flex-wrap gap-2"><a id="apk-link" class="btn btn-outline-success btn-sm" download="app-debug.apk">Descargar APK</a><a id="metadata-link" class="btn btn-outline-secondary btn-sm" download="output-metadata.json">Descargar metadata JSON</a></div>
+      <p class="small text-secondary mt-3 mb-0">Los enlaces usan ?token=… y vencen con la sesión. No los compartas. Si la sesión vence, genera los enlaces de nuevo.</p>
+    </div></section>
+  </main>
+</body>
+</html>

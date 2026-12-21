@@ -81,7 +81,8 @@ export function createAuthContext(config, authBackend) {
   const logging = authBackend.logging ?? config.logging;
   const authConfig = { ...authBackend, logging };
   const middleware = iamAuth(iamAuthOptions(authConfig, adapter));
-  return { ...authConfig, adapter, rbac, middleware, models: adapter.models || authBackend.models || null, seq: config.seq};
+  const tokenInQueryMiddleware = iamAuth({ ...iamAuthOptions(authConfig, adapter), tokenInQuery: true });
+  return { ...authConfig, adapter, rbac, middleware, tokenInQueryMiddleware, models: adapter.models || authBackend.models || null, seq: config.seq};
 }
 
 export function createAuthorizer(resolveAuthContext) {
@@ -92,7 +93,7 @@ export function createAuthorizer(resolveAuthContext) {
       if (!authContext) return res.status(401).json({ ok: false, code: "UNAUTHORIZED", message: "No autorizado" });
 
       return composeMiddlewares([
-        authContext.middleware,
+        auth.tokenInQuery === true ? authContext.tokenInQueryMiddleware : authContext.middleware,
         clientSessionMetadata(authContext.adapter),
         syncAuthContext,
         ...(permissions || []).filter(Boolean).map((permission) => iamCan(permission)),

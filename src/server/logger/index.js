@@ -1,5 +1,6 @@
 import { getContext } from "../context/request-context.js";
 import { clientIp } from "../utils/client-ip.js";
+import { redactUrlTokens } from "../utils/redact-url.js";
 
 let _logging = false;
 const requestStarts = new WeakMap();
@@ -21,6 +22,7 @@ export function log(level, path, ...args) {
   const txId = data.txId || getContext()?.txId;
   const seen = new WeakSet();
   const payload = JSON.stringify({ type: path, ...data, ...(txId && { txId }) }, (_key, value) => {
+    if (typeof value === "string") return redactUrlTokens(value);
     if (typeof value === "bigint") return String(value);
     if (value && typeof value === "object") {
       if (seen.has(value)) return "[Circular]";

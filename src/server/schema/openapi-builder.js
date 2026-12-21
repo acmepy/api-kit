@@ -100,6 +100,9 @@ function securitySchemesFor(routes) {
   const schemes = {};
   if (strategies.has("bearer")) schemes.bearerAuth = {type: "http", scheme: "bearer", bearerFormat: "JWT"};
   if (strategies.has("basic")) schemes.basicAuth = {type: "http", scheme: "basic"};
+  if (routes.some(route => route.auth?.required && route.auth.tokenInQuery && normalizeStrategies(route.auth.strategies).includes("bearer"))) {
+    schemes.queryToken = { type: "apiKey", in: "query", name: "token", description: "JWT de sesion. Solo GET/HEAD; Authorization tiene prioridad." };
+  }
   return schemes;
 }
 
@@ -109,6 +112,7 @@ function securityFor(route) {
   const security = [];
   if (strategies.includes("bearer")) security.push({ bearerAuth: [] });
   if (strategies.includes("basic")) security.push({ basicAuth: [] });
+  if (strategies.includes("bearer") && route.auth.tokenInQuery) security.push({ queryToken: [] });
   return security.length > 0 ? security : undefined;
 }
 

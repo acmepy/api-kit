@@ -843,6 +843,9 @@ function securitySchemesFor(routes) {
   const schemes = {};
   if (strategies.has("bearer")) schemes.bearerAuth = {type: "http", scheme: "bearer", bearerFormat: "JWT"};
   if (strategies.has("basic")) schemes.basicAuth = {type: "http", scheme: "basic"};
+  if (routes.some(route => route.auth?.required && route.auth.tokenInQuery && normalizeStrategies(route.auth.strategies).includes("bearer"))) {
+    schemes.queryToken = { type: "apiKey", in: "query", name: "token", description: "JWT de sesion. Solo GET/HEAD; Authorization tiene prioridad." };
+  }
   return schemes;
 }
 
@@ -852,6 +855,7 @@ function securityFor(route) {
   const security = [];
   if (strategies.includes("bearer")) security.push({ bearerAuth: [] });
   if (strategies.includes("basic")) security.push({ basicAuth: [] });
+  if (strategies.includes("bearer") && route.auth.tokenInQuery) security.push({ queryToken: [] });
   return security.length > 0 ? security : undefined;
 }
 
@@ -2748,6 +2752,15 @@ function clientIp(req) {
   return normalizeIp(req.ip || req.socket?.remoteAddress || "");
 }
 
+function redactUrlTokens(value) {
+  return value.replace(/([?&])([^=&#\s]+)=([^&#\s"']*)/g, (match, separator, key) => {
+    try {
+      return /^(?:token|access_token)(?:\[.*\])?$/i.test(decodeURIComponent(key.replace(/\+/g, " ")))
+        ? `${separator}${key}=[REDACTED]` : match;
+    } catch { return match; }
+  });
+}
+
 let _logging = false;
 const requestStarts = new WeakMap();
 
@@ -2768,6 +2781,7 @@ function log(level, path, ...args) {
   const txId = data.txId || getContext()?.txId;
   const seen = new WeakSet();
   const payload = JSON.stringify({ type: path, ...data, ...(txId && { txId }) }, (_key, value) => {
+    if (typeof value === "string") return redactUrlTokens(value);
     if (typeof value === "bigint") return String(value);
     if (value && typeof value === "object") {
       if (seen.has(value)) return "[Circular]";
@@ -3320,7 +3334,8 @@ function createAuthContext(config, authBackend) {
   const logging = authBackend.logging ?? config.logging;
   const authConfig = { ...authBackend, logging };
   const middleware = auth(iamAuthOptions(authConfig, adapter));
-  return { ...authConfig, adapter, rbac, middleware, models: adapter.models || authBackend.models || null, seq: config.seq};
+  const tokenInQueryMiddleware = auth({ ...iamAuthOptions(authConfig, adapter), tokenInQuery: true });
+  return { ...authConfig, adapter, rbac, middleware, tokenInQueryMiddleware, models: adapter.models || authBackend.models || null, seq: config.seq};
 }
 
 function createAuthorizer(resolveAuthContext) {
@@ -3331,7 +3346,7 @@ function createAuthorizer(resolveAuthContext) {
       if (!authContext) return res.status(401).json({ ok: false, code: "UNAUTHORIZED", message: "No autorizado" });
 
       return composeMiddlewares([
-        authContext.middleware,
+        auth.tokenInQuery === true ? authContext.tokenInQueryMiddleware : authContext.middleware,
         clientSessionMetadata(authContext.adapter),
         syncAuthContext,
         ...(permissions || []).filter(Boolean).map((permission) => can(permission)),
@@ -3569,12 +3584,13 @@ function normalizeUpdateMounts(updates, baseDir) {
     if (mount.index !== undefined && typeof mount.index !== "boolean") throw new ConfigError("updates.index debe ser booleano");
     if (mount.upload !== undefined && typeof mount.upload !== "boolean") throw new ConfigError("updates.upload debe ser booleano");
     if (mount.auth !== undefined && typeof mount.auth !== "boolean") throw new ConfigError("updates.auth debe ser booleano");
+    if (mount.tokenInQuery !== undefined && typeof mount.tokenInQuery !== "boolean") throw new ConfigError("updates.tokenInQuery debe ser booleano");
     const android = mount.android;
     if (android !== undefined && (!android || typeof android !== "object" || Array.isArray(android)
       || !["metadata", "apk"].every(key => typeof android[key] === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(android[key]))
       || !android.metadata.endsWith(".json") || !android.apk.endsWith(".apk"))) throw new ConfigError("updates.android requiere nombres de archivo metadata (.json) y apk (.apk)");
     paths.add(mountPath);
-    return { mountPath, root: path.resolve(baseDir, mount.root), index: mount.index === true, upload: mount.upload === true, auth: mount.auth !== false, ...(android && { android: { ...android } }) };
+    return { mountPath, root: path.resolve(baseDir, mount.root), index: mount.index === true, upload: mount.upload === true, auth: mount.auth !== false, tokenInQuery: mount.tokenInQuery === true, ...(android && { android: { ...android } }) };
   }).sort((a, b) => b.mountPath.length - a.mountPath.length);
 }
 
@@ -3584,7 +3600,7 @@ function installUpdateRoutes(router, mounts, authorize, routeRegistry, strategie
       module: "updates", operationId: `updates.${mount.mountPath}.${operation}`, serviceMethod: operation,
       method, expressPath: `${mount.mountPath === "/" ? "" : mount.mountPath}/${file}`,
       openApiPath: `${mount.mountPath === "/" ? "" : mount.mountPath}/${file}`,
-      auth: { required: operation === "upload" || mount.auth, strategies }, permissions: [], summary: operation,
+      auth: { required: operation === "upload" || mount.auth, strategies, tokenInQuery: operation !== "upload" && mount.tokenInQuery }, permissions: [], summary: operation,
       responses, requestBody, updateMount: { mountPath: mount.mountPath, ...(mount.android && { android: mount.android }) },
     });
     if (mount.android) {
@@ -3595,7 +3611,7 @@ function installUpdateRoutes(router, mounts, authorize, routeRegistry, strategie
       required: true, content: { "multipart/form-data": { schema: { type: "object", required: ["apk", "json"], properties: { apk: { type: "string", format: "binary" }, json: { type: "string", format: "binary" } } } } },
     });
     const files = express.static(mount.root, { index: false, redirect: false, dotfiles: "ignore", fallthrough: false });
-    const readAccess = authorize({ auth: { required: mount.auth } });
+    const readAccess = authorize({ auth: { required: mount.auth, tokenInQuery: mount.tokenInQuery } });
     const uploadAccess = authorize({ auth: { required: true } });
     router.use(mount.mountPath, (req, res, next) => {
       if (["GET", "HEAD"].includes(req.method) && /\.apk$/i.test(req.path)) traceApkDownload(req, res, mount);
@@ -4291,7 +4307,7 @@ function viewerBrowser() {
   entries();
 }
 
-const version = "1.7.14";
+const version = "1.7.15";
 
 /** Standalone Express router: the host chooses its mount point and authorization. */
 function createLogViewer(options = {}) {

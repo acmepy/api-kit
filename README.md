@@ -56,6 +56,7 @@ El server queda en `http://localhost:3000`:
 - `http://localhost:3000/api/openapi.json`: OpenAPI.
 - `http://localhost:3000/api/schema.json`: manifiesto de servicios y schemas para el cliente.
 - `http://localhost:3000/api/postman.json`: coleccion Postman.
+- `http://localhost:3000/installers-example/`: login y enlaces protegidos para descargar el APK y su metadata con `?token=...`. Instrucciones en `example/installers/README.md`.
 
 Usuario del ejemplo:
 
@@ -136,6 +137,22 @@ Para permitir descargas desde navegadores sin autenticacion, configura `auth: fa
 ```
 
 Esto hace publicos el listado, los archivos (incluida la metadata), HEAD, las descargas parciales y los assets de la pagina. Funciona tambien sin configurar IAM para esas lecturas. La pagina y el POST de `/upload` siguen exigiendo autenticacion, aunque el montaje tenga `auth: false`; sin IAM responden `401`. OpenAPI distingue las operaciones publicas de la subida protegida. Omitir `auth` o usar `auth: true` conserva el comportamiento autenticado. Esta opcion permite descargar desde el navegador; los metodos Android de client/Vue mantienen su uso de la sesion del cliente.
+
+Para permitir una descarga protegida desde un enlace del navegador, configura `auth: true` y `tokenInQuery: true` en el montaje:
+
+```js
+{
+  mountPath: "/installers/android",
+  root: "./installers/android",
+  auth: true,
+  tokenInQuery: true,
+  android: { metadata: "output-metadata.json", apk: "app-debug.apk" },
+}
+```
+
+El enlace puede ser `/installers/android/app-debug.apk?token=TOKEN`. Requiere IAM con soporte de `tokenInQuery`. La opcion esta deshabilitada por defecto y habilita el parametro solo para GET/HEAD de lectura del montaje, incluida la metadata y las descargas parciales. La validacion se delega a IAM: verifica expiracion y sesion activa, respeta las estrategias configuradas y da prioridad a `Authorization` aunque su valor sea invalido. No habilita tokens por query en las rutas normales de la API ni en la pagina o POST de `/upload`. Si `auth: false`, el montaje sigue siendo publico.
+
+OpenAPI publica la alternativa como un esquema `queryToken` (`apiKey`, query, nombre `token`) en las operaciones de lectura habilitadas. Los logs de api-kit ocultan `token` en URLs de solicitudes, errores y otros valores registrados, incluso si el nombre esta codificado o repetido; esto no altera la peticion. El navegador y el proxy pueden conservar la URL original. Cada peticion necesita sus credenciales: los enlaces del indice y sus assets no propagan automaticamente el parametro de la pagina.
 
 Con `upload: true`, `GET /actualizaciones/android/upload` muestra el formulario y `POST` en esa misma URL recibe `multipart/form-data` con exactamente dos archivos: `apk` y `json`. La subida tambien requiere autenticacion, sin permisos adicionales. Por defecto esta deshabilitada. El formulario usa las credenciales Basic del navegador; para Bearer se envia `Authorization` desde el cliente que realiza la peticion.
 

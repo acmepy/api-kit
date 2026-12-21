@@ -24,12 +24,13 @@ export function normalizeUpdateMounts(updates, baseDir) {
     if (mount.index !== undefined && typeof mount.index !== "boolean") throw new ConfigError("updates.index debe ser booleano");
     if (mount.upload !== undefined && typeof mount.upload !== "boolean") throw new ConfigError("updates.upload debe ser booleano");
     if (mount.auth !== undefined && typeof mount.auth !== "boolean") throw new ConfigError("updates.auth debe ser booleano");
+    if (mount.tokenInQuery !== undefined && typeof mount.tokenInQuery !== "boolean") throw new ConfigError("updates.tokenInQuery debe ser booleano");
     const android = mount.android;
     if (android !== undefined && (!android || typeof android !== "object" || Array.isArray(android)
       || !["metadata", "apk"].every(key => typeof android[key] === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(android[key]))
       || !android.metadata.endsWith(".json") || !android.apk.endsWith(".apk"))) throw new ConfigError("updates.android requiere nombres de archivo metadata (.json) y apk (.apk)");
     paths.add(mountPath);
-    return { mountPath, root: path.resolve(baseDir, mount.root), index: mount.index === true, upload: mount.upload === true, auth: mount.auth !== false, ...(android && { android: { ...android } }) };
+    return { mountPath, root: path.resolve(baseDir, mount.root), index: mount.index === true, upload: mount.upload === true, auth: mount.auth !== false, tokenInQuery: mount.tokenInQuery === true, ...(android && { android: { ...android } }) };
   }).sort((a, b) => b.mountPath.length - a.mountPath.length);
 }
 
@@ -39,7 +40,7 @@ export function installUpdateRoutes(router, mounts, authorize, routeRegistry, st
       module: "updates", operationId: `updates.${mount.mountPath}.${operation}`, serviceMethod: operation,
       method, expressPath: `${mount.mountPath === "/" ? "" : mount.mountPath}/${file}`,
       openApiPath: `${mount.mountPath === "/" ? "" : mount.mountPath}/${file}`,
-      auth: { required: operation === "upload" || mount.auth, strategies }, permissions: [], summary: operation,
+      auth: { required: operation === "upload" || mount.auth, strategies, tokenInQuery: operation !== "upload" && mount.tokenInQuery }, permissions: [], summary: operation,
       responses, requestBody, updateMount: { mountPath: mount.mountPath, ...(mount.android && { android: mount.android }) },
     });
     if (mount.android) {
@@ -50,7 +51,7 @@ export function installUpdateRoutes(router, mounts, authorize, routeRegistry, st
       required: true, content: { "multipart/form-data": { schema: { type: "object", required: ["apk", "json"], properties: { apk: { type: "string", format: "binary" }, json: { type: "string", format: "binary" } } } } },
     });
     const files = express.static(mount.root, { index: false, redirect: false, dotfiles: "ignore", fallthrough: false });
-    const readAccess = authorize({ auth: { required: mount.auth } });
+    const readAccess = authorize({ auth: { required: mount.auth, tokenInQuery: mount.tokenInQuery } });
     const uploadAccess = authorize({ auth: { required: true } });
     router.use(mount.mountPath, (req, res, next) => {
       if (["GET", "HEAD"].includes(req.method) && /\.apk$/i.test(req.path)) traceApkDownload(req, res, mount);

@@ -30,6 +30,8 @@ async function main() {
         root: "./example/data/installers/android",
         index: true,
         upload: true,
+        auth: true,
+        tokenInQuery: true,
         android: { metadata: "output-metadata.json", apk: "app-debug.apk" },
       }],
     },
@@ -50,6 +52,7 @@ async function main() {
   api.app.use("/api/dist", express.static(path.join(rootDir, "dist")));
   api.app.use("/vendor/yep", express.static(path.join(rootDir, "node_modules/yep/dist")));
   api.app.use("/vendor/vue", express.static(path.join(rootDir, "node_modules/vue/dist")));
+  api.app.use("/installers-example", express.static(path.join(rootDir, "example/public/installers")));
 
   await seq.authenticate();
   await seq.sync();
@@ -62,6 +65,7 @@ async function main() {
   console.log(`[api] client example running on http://localhost:${port}/client`);
   console.log(`[api] Vue example running on http://localhost:${port}/vue`);
   console.log(`[api] Android installers running on http://localhost:${port}/installers/android/`);
+  console.log(`[api] Token download example running on http://localhost:${port}/installers-example/`);
   });
 }
 
