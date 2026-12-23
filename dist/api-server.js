@@ -2763,6 +2763,7 @@ function redactUrlTokens(value) {
 
 let _logging = false;
 const requestStarts = new WeakMap();
+const loggedErrors = new WeakSet();
 
 function requestDuration(req) {
   const start = requestStarts.get(req);
@@ -2800,10 +2801,13 @@ function log(level, path, ...args) {
 function requestLogger(req, res, next) {
   requestStarts.set(req, process.hrtime.bigint());
   const userAgent = req.headers["user-agent"] || "";
+  const txId = getContext()?.txId || req.headers["x-transaction-id"] || "";
 
   res.on("finish", () => {
-    const ctx = getContext();
-    const txId = ctx?.txId || req.headers["x-transaction-id"] || "";
+    if (res.statusCode === 404 && !loggedErrors.has(req)) {
+      const error = new NotFoundError("Ruta o recurso");
+      errorLogger(error, req, { txId, status: 404, code: error.code });
+    }
     const ip = clientIp(req);
     log("info", "request", { txId, ip, method: req.method, path: req.originalUrl,
       status: res.statusCode, durationMs: requestDuration(req),
@@ -2814,6 +2818,7 @@ function requestLogger(req, res, next) {
 }
 
 function errorLogger(err, req, { txId, status, code, errors }) {
+  loggedErrors.add(req);
   log(status >= 500 ? "error" : "warn", "http.error", {
     txId, status, ip: clientIp(req), method: req.method, path: req.originalUrl || req.url, durationMs: requestDuration(req),
     error: { name: err.name || err.constructor?.name || "Error", message: err.message, code,
@@ -4307,7 +4312,7 @@ function viewerBrowser() {
   entries();
 }
 
-const version = "1.7.16";
+const version = "1.7.17";
 
 /** Standalone Express router: the host chooses its mount point and authorization. */
 function createLogViewer(options = {}) {

@@ -1,9 +1,11 @@
 import { getContext } from "../context/request-context.js";
+import { NotFoundError } from "../errors/not-found-error.js";
 import { clientIp } from "../utils/client-ip.js";
 import { redactUrlTokens } from "../utils/redact-url.js";
 
 let _logging = false;
 const requestStarts = new WeakMap();
+const loggedErrors = new WeakSet();
 
 function requestDuration(req) {
   const start = requestStarts.get(req);
@@ -41,10 +43,13 @@ export function log(level, path, ...args) {
 export function requestLogger(req, res, next) {
   requestStarts.set(req, process.hrtime.bigint());
   const userAgent = req.headers["user-agent"] || "";
+  const txId = getContext()?.txId || req.headers["x-transaction-id"] || "";
 
   res.on("finish", () => {
-    const ctx = getContext();
-    const txId = ctx?.txId || req.headers["x-transaction-id"] || "";
+    if (res.statusCode === 404 && !loggedErrors.has(req)) {
+      const error = new NotFoundError("Ruta o recurso");
+      errorLogger(error, req, { txId, status: 404, code: error.code });
+    }
     const ip = clientIp(req);
     log("info", "request", { txId, ip, method: req.method, path: req.originalUrl,
       status: res.statusCode, durationMs: requestDuration(req),
@@ -55,6 +60,7 @@ export function requestLogger(req, res, next) {
 }
 
 export function errorLogger(err, req, { txId, status, code, errors }) {
+  loggedErrors.add(req);
   log(status >= 500 ? "error" : "warn", "http.error", {
     txId, status, ip: clientIp(req), method: req.method, path: req.originalUrl || req.url, durationMs: requestDuration(req),
     error: { name: err.name || err.constructor?.name || "Error", message: err.message, code,

@@ -678,6 +678,7 @@ describe("http middleware", () => {
     const seq = createTestSeq({ logging: false });
     const warnings = [];
     const errors = [];
+    const requests = [];
     const api = await createApi({
       seq,
       baseDir: process.cwd(),
@@ -686,6 +687,7 @@ describe("http middleware", () => {
       logging: {
         warn: (...args) => warnings.push(args),
         error: (...args) => errors.push(args),
+        info: (...args) => requests.push(args),
       },
       modules: [
         {
@@ -742,6 +744,28 @@ describe("http middleware", () => {
       assert.equal(second.status, 404);
       assert.equal(second.method, "GET");
       assert.equal(second.path, "/api/clientes/999");
+
+      const missingRoute = await request(server, "PUT", "/api/sucursales/06", {
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ desSucursal: "Sucursal de prueba" }),
+      });
+      assert.equal(missingRoute.status, 404);
+      assert.match(missingRoute.headers["content-type"], /^text\/html\b/);
+      assert.equal(warnings.length, 3);
+      assert.equal(errors.length, 0);
+      const missing = JSON.parse(warnings[2][2]);
+      assert.equal(missing.type, "http.error");
+      assert.match(missing.txId, /^[0-9a-f-]{36}$/i);
+      assert.equal(warnings[2][1], missing.txId);
+      const access = requests.map(args => JSON.parse(args.at(-1))).find(entry => entry.path === missing.path);
+      assert.equal(access.type, "request");
+      assert.equal(access.txId, missing.txId);
+      assert.equal(missing.status, 404);
+      assert.equal(missing.method, "PUT");
+      assert.equal(missing.path, "/api/sucursales/06");
+      assert.equal(missing.error.code, "NOT_FOUND");
+      assert.equal(missing.error.message, "Ruta o recurso no encontrado");
+
       const res = await request(server, "GET", "/api/fail");
 
       assert.equal(res.status, 500);

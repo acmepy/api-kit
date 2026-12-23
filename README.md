@@ -453,7 +453,7 @@ Los eventos de api-kit se entregan como `logger.info("[API]", txId, json)`: orig
 [API] ee05ffeb-433b-4671-8fd7-4b5486e54670 {"type":"request","txId":"ee05ffeb-433b-4671-8fd7-4b5486e54670","ip":"127.0.0.1","method":"GET","path":"/api/recibos","status":200,"durationMs":2.4,"contentLength":100,"userAgent":"api-client"}
 ```
 
-`request` incluye metodo, ruta, estado HTTP, duracion en milisegundos, IP, cantidad de bytes informada por `Content-Length` y user-agent. `http.error` incluye metodo, ruta, estado y `error` con `name`, `message`, `code`, `errors` y `details` cuando existen; los errores HTTP 500 o superiores tambien incluyen `stack`. Los mensajes y stacks se serializan con sus saltos de linea escapados. Los eventos SSE utilizan `type: "audit.sse"` y campos con nombre, incluido `sessionId` al abrir la conexion. El visor sigue admitiendo los logs anteriores.
+`request` incluye metodo, ruta, estado HTTP, duracion en milisegundos, IP, cantidad de bytes informada por `Content-Length` y user-agent. `http.error` incluye metodo, ruta, estado y `error` con `name`, `message`, `code`, `errors` y `details` cuando existen; los errores HTTP 500 o superiores tambien incluyen `stack`. Un 404 que llega al final de la respuesta sin pasar por el manejador de errores también genera un evento `http.error` de nivel `warn` con código `NOT_FOUND` y el mismo `txId` del registro `request`. Los mensajes y stacks se serializan con sus saltos de linea escapados. Los eventos SSE utilizan `type: "audit.sse"` y campos con nombre, incluido `sessionId` al abrir la conexion. El visor sigue admitiendo los logs anteriores.
 
 Para registrar un evento propio con el mismo formato:
 

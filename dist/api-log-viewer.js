@@ -435,7 +435,7 @@ function viewerBrowser() {
   entries();
 }
 
-const version = "1.7.16";
+const version = "1.7.17";
 
 /** Standalone Express router: the host chooses its mount point and authorization. */
 function createLogViewer(options = {}) {

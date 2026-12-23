@@ -1,3 +1,5 @@
+- [X] 2026-12-23 — Registrar los HTTP 404 fuera del manejador como WARN http.error, con NOT_FOUND y el txId del request. Logger de servidor, prueba HTTP, README y dist. Validación: 368 pruebas, ESLint focalizado y Rollup correctos.
+
 - [X] 2026-12-15 — Subidas Android conservan nombres originales, Cordova y Java coexisten y solo se reemplaza el mismo nombre; descubrimiento intacto. Fuente, tests/updates.test.js, README y dist: 11 dirigidas, 362/362 completas, Rollup y ESLint correctos; sin instalar, publicar ni desplegar.
 
 - [X] 2026-12-15 ? Subida APK/JSON acepta nombres libres y publica con nombres Android configurados; src/server/install/update-upload.js, tests/updates.test.js, README y dist. Validacion: 11 pruebas dirigidas, 362/362 completas, Rollup, ESLint y diff correctos; sin instalar, commit, push ni desplegar.
