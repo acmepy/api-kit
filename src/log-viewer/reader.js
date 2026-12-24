@@ -57,6 +57,7 @@ export function createLogReader({ directory, parseLine = parseLogLine } = {}) {
       let current = null;
       const consume = () => {
         if (!current) return;
+        if (["INFO", "TRACE"].includes(current.level) && [current.source, current.scope].some(value => value?.toUpperCase() === "LOG")) return;
         current.txId ||= extractTxId(current.raw);
         current.durationMs ??= extractDurationMs(current.message, current.scope);
         total++;

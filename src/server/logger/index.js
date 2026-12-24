@@ -17,6 +17,10 @@ export function setLogging(logging) {
 }
 
 export function log(level, path, ...args) {
+  return writeLog("[API]", level, path, args);
+}
+
+function writeLog(prefix, level, path, args) {
   if (!_logging) return;
   const data = args.length === 1 && args[0] instanceof Error ? { error: args[0] }
     : args.length === 1 && args[0] && typeof args[0] === "object" && !Array.isArray(args[0]) ? args[0]
@@ -35,9 +39,14 @@ export function log(level, path, ...args) {
     return value;
   });
   const output = [...(txId ? [txId] : []), payload];
-  if (_logging === true) return console[level]?.("[API]", ...output);
-  if (typeof _logging === "function") return _logging("[API]", level, ...output);
-  if (typeof _logging === "object" && typeof _logging[level] === "function") return _logging[level]("[API]", ...output);
+  if (_logging === true) return console[level]?.(prefix, ...output);
+  if (typeof _logging === "function") return _logging(prefix, level, ...output);
+  if (typeof _logging === "object" && typeof _logging[level] === "function") return _logging[level](prefix, ...output);
+}
+
+function logHttp(req, level, path, data) {
+  const prefix = req[Symbol.for("api-kit.log-viewer.request")] ? "[LOG]" : "[API]";
+  return writeLog(prefix, level, path, [data]);
 }
 
 export function requestLogger(req, res, next) {
@@ -51,7 +60,7 @@ export function requestLogger(req, res, next) {
       errorLogger(error, req, { txId, status: 404, code: error.code });
     }
     const ip = clientIp(req);
-    log("info", "request", { txId, ip, method: req.method, path: req.originalUrl,
+    logHttp(req, "info", "request", { txId, ip, method: req.method, path: req.originalUrl,
       status: res.statusCode, durationMs: requestDuration(req),
       contentLength: Number(res.getHeader("content-length") || 0), userAgent });
   });
@@ -61,7 +70,7 @@ export function requestLogger(req, res, next) {
 
 export function errorLogger(err, req, { txId, status, code, errors }) {
   loggedErrors.add(req);
-  log(status >= 500 ? "error" : "warn", "http.error", {
+  logHttp(req, status >= 500 ? "error" : "warn", "http.error", {
     txId, status, ip: clientIp(req), method: req.method, path: req.originalUrl || req.url, durationMs: requestDuration(req),
     error: { name: err.name || err.constructor?.name || "Error", message: err.message, code,
       errors, ...(err.details && { details: err.details }), ...(status >= 500 && err.stack && { stack: err.stack }) },

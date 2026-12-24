@@ -118,6 +118,7 @@ function createLogReader({ directory, parseLine = parseLogLine } = {}) {
       let current = null;
       const consume = () => {
         if (!current) return;
+        if (["INFO", "TRACE"].includes(current.level) && [current.source, current.scope].some(value => value?.toUpperCase() === "LOG")) return;
         current.txId ||= extractTxId(current.raw);
         current.durationMs ??= extractDurationMs(current.message, current.scope);
         total++;
@@ -438,7 +439,7 @@ function viewerBrowser() {
   entries();
 }
 
-const version = "1.7.18";
+const version = "1.7.19";
 
 /** Standalone Express router: the host chooses its mount point and authorization. */
 function createLogViewer(options = {}) {
@@ -446,7 +447,11 @@ function createLogViewer(options = {}) {
   const pageSize = options.pageSize ?? 200;
   if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 500) throw new TypeError("pageSize debe estar entre 1 y 500");
   const router = express.Router();
-  router.use((_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
+  router.use((req, res, next) => {
+    req[Symbol.for("api-kit.log-viewer.request")] = true;
+    res.set("Cache-Control", "no-store");
+    next();
+  });
   router.get("/assets/viewer.css", (_req, res) => res.type("css").send(stylesheet));
   router.get("/assets/bootstrap.min.css", (_req, res) => res.type("css").send(bootstrapStylesheet));
   router.get("/assets/viewer.js", (_req, res) => res.type("js").send(`(${viewerBrowser.toString()})();`));

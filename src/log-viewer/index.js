@@ -11,7 +11,11 @@ export function createLogViewer(options = {}) {
   const pageSize = options.pageSize ?? 200;
   if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 500) throw new TypeError("pageSize debe estar entre 1 y 500");
   const router = express.Router();
-  router.use((_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
+  router.use((req, res, next) => {
+    req[Symbol.for("api-kit.log-viewer.request")] = true;
+    res.set("Cache-Control", "no-store");
+    next();
+  });
   router.get("/assets/viewer.css", (_req, res) => res.type("css").send(stylesheet));
   router.get("/assets/bootstrap.min.css", (_req, res) => res.type("css").send(bootstrapStylesheet));
   router.get("/assets/viewer.js", (_req, res) => res.type("js").send(`(${viewerBrowser.toString()})();`));

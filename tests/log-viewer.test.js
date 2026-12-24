@@ -7,6 +7,7 @@ import express from "express";
 import helmet from "helmet";
 import { createLogViewer, parseLogLine } from "../src/log-viewer/index.js";
 import { createLogReader } from "../src/log-viewer/reader.js";
+import { requestLogger, setLogging } from "../src/server/logger/index.js";
 
 const TX = "5208b08d-c3db-4325-b54a-38f4fe7e9a61";
 const OTHER = "9bc1888d-f5e6-485f-9278-44d049eb756b";
@@ -45,6 +46,28 @@ async function server(t, directory, options = {}) {
 }
 
 describe("log viewer", () => {
+  it("labels viewer traffic and hides its INFO and TRACE while preserving warnings", async t => {
+    const { directory } = await fixture(t);
+    const events = [];
+    setLogging((prefix, level, payload) => events.push(`${new Date().toISOString()} ${prefix} ${level} ${payload}`));
+    const app = express();
+    app.use(requestLogger);
+    app.use("/logs", createLogViewer({ directory }));
+    const listener = await new Promise(resolve => { const handle = app.listen(0, "127.0.0.1", () => resolve(handle)); });
+    t.after(() => { setLogging(false); return new Promise(resolve => listener.close(resolve)); });
+    const res = await fetch(`http://127.0.0.1:${listener.address().port}/logs/api/files`);
+    await res.text();
+    assert.match(events[0], /\[LOG\] info/);
+    await writeFile(path.join(directory, "viewer.log"), [
+      `${prefix} [INFO] [activo-api] [LOG] hidden`,
+      `${prefix} [TRACE] [LOG] hidden again`,
+      `${prefix} [WARN] [activo-api] [LOG] visible`,
+      `${prefix} [INFO] [activo-api] [API] ordinary request`,
+    ].join("\n"));
+    const result = await createLogReader({ directory }).entries("viewer.log");
+    assert.equal(result.total, 2);
+    assert.deepEqual(result.entries.map(entry => entry.message), ["ordinary request", "visible"]);
+  });
   it("retains SQL timings in damaged JSON and multiline log entries", async t => {
     const damaged = `${prefix} [TRACE] [SEQ] ${TX} {"type":"sql","sql":"SELECT "id" FROM "recibos"","params":[1],"sqlDurationMs":2.4}`;
     assert.equal(parseLogLine(damaged).durationMs, 2.4);
