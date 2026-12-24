@@ -1095,7 +1095,7 @@ class SessionService extends BaseService {
   }
 }
 
-const version = "1.7.17";
+const version = "1.7.18";
 
 const DEFAULT_PREFIX = "api";
 const DEFAULT_SESSION_KEY = `${DEFAULT_PREFIX}:session`;

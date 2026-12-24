@@ -151,7 +151,7 @@ export function viewerBrowser() {
     $("error").hidden = true;
     $("status").textContent = "Leyendo archivo…";
     const query = new URLSearchParams({ file });
-    for (const field of ["level", "source", "txId"]) if ($(field).value) query.set(field, $(field).value);
+    for (const field of ["level", "source", "txId", "text"]) if ($(field).value) query.set(field, $(field).value);
     const address = new URLSearchParams(query);
     if (cursor !== null) query.set("before", cursor);
     window.history.replaceState(null, "", `${location.pathname}?${address}`);
@@ -191,19 +191,20 @@ export function viewerBrowser() {
   });
   $("tx-more").addEventListener("click", () => { transactionLimit += 100; renderTransactions(); });
   $("filename").textContent = file;
-  for (const field of ["level", "source", "txId"]) {
+  for (const field of ["level", "source", "txId", "text"]) {
+    const isSelect = field === "level" || field === "source";
     const value = params.get(field) || "";
-    if (field !== "txId" && value) $(field).add(new Option(value, value));
+    if (isSelect && value) $(field).add(new Option(value, value));
     $(field).value = value;
-    $(field).addEventListener(field === "txId" ? "input" : "change", () => {
+    $(field).addEventListener(isSelect ? "change" : "input", () => {
       clearTimeout(timer);
-      timer = setTimeout(restart, field === "txId" ? 300 : 0);
+      timer = setTimeout(restart, isSelect ? 0 : 300);
     });
   }
   $("filters").addEventListener("submit", event => { event.preventDefault(); clearTimeout(timer); restart(); });
   $("clear").addEventListener("click", () => {
     clearTimeout(timer);
-    for (const field of ["level", "source", "txId"]) $(field).value = "";
+    for (const field of ["level", "source", "txId", "text"]) $(field).value = "";
     restart();
   });
   $("clear-tx").addEventListener("click", () => filterTransaction(""));

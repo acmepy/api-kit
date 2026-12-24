@@ -3989,7 +3989,8 @@ function createLogReader({ directory, parseLine = parseLogLine } = {}) {
     return found.filter(Boolean).sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt) || a.name.localeCompare(b.name));
   }
 
-  async function entries(name, { level = "", source = "", txId = "", before, limit = 200 } = {}) {
+  async function entries(name, { level = "", source = "", txId = "", text = "", before, limit = 200 } = {}) {
+    const search = text.trim().toLowerCase();
     const { target } = await resolveFile(name);
     const handle = await open(target, "r");
     let lines;
@@ -4032,6 +4033,7 @@ function createLogReader({ directory, parseLine = parseLogLine } = {}) {
         if (level && current.level !== level.toUpperCase()) return;
         if (source && current.source !== source) return;
         if (txId && current.txId?.toLowerCase() !== txId.toLowerCase()) return;
+        if (search && !current.raw.toLowerCase().includes(search)) return;
         matched++;
         if (before && current.line >= before) return;
         eligible++;
@@ -4226,7 +4228,7 @@ function viewerBrowser() {
     $("error").hidden = true;
     $("status").textContent = "Leyendo archivo…";
     const query = new URLSearchParams({ file });
-    for (const field of ["level", "source", "txId"]) if ($(field).value) query.set(field, $(field).value);
+    for (const field of ["level", "source", "txId", "text"]) if ($(field).value) query.set(field, $(field).value);
     const address = new URLSearchParams(query);
     if (cursor !== null) query.set("before", cursor);
     window.history.replaceState(null, "", `${location.pathname}?${address}`);
@@ -4266,19 +4268,20 @@ function viewerBrowser() {
   });
   $("tx-more").addEventListener("click", () => { transactionLimit += 100; renderTransactions(); });
   $("filename").textContent = file;
-  for (const field of ["level", "source", "txId"]) {
+  for (const field of ["level", "source", "txId", "text"]) {
+    const isSelect = field === "level" || field === "source";
     const value = params.get(field) || "";
-    if (field !== "txId" && value) $(field).add(new Option(value, value));
+    if (isSelect && value) $(field).add(new Option(value, value));
     $(field).value = value;
-    $(field).addEventListener(field === "txId" ? "input" : "change", () => {
+    $(field).addEventListener(isSelect ? "change" : "input", () => {
       clearTimeout(timer);
-      timer = setTimeout(restart, field === "txId" ? 300 : 0);
+      timer = setTimeout(restart, isSelect ? 0 : 300);
     });
   }
   $("filters").addEventListener("submit", event => { event.preventDefault(); clearTimeout(timer); restart(); });
   $("clear").addEventListener("click", () => {
     clearTimeout(timer);
-    for (const field of ["level", "source", "txId"]) $(field).value = "";
+    for (const field of ["level", "source", "txId", "text"]) $(field).value = "";
     restart();
   });
   $("clear-tx").addEventListener("click", () => filterTransaction(""));
@@ -4312,7 +4315,7 @@ function viewerBrowser() {
   entries();
 }
 
-const version = "1.7.17";
+const version = "1.7.18";
 
 /** Standalone Express router: the host chooses its mount point and authorization. */
 function createLogViewer(options = {}) {
@@ -4332,9 +4335,10 @@ function createLogViewer(options = {}) {
     const level = stringQuery(req.query, "level");
     const source = stringQuery(req.query, "source");
     const txId = stringQuery(req.query, "txId");
+    const text = stringQuery(req.query, "text");
     const before = numberQuery(req.query, "before");
     const limit = numberQuery(req.query, "limit", 500) ?? pageSize;
-    res.json(await reader.entries(file, { level, source, txId, before, limit }));
+    res.json(await reader.entries(file, { level, source, txId, text, before, limit }));
   });
   router.use((error, _req, res, _next) => {
     const status = error instanceof LogFileError ? error.status : error.code === "ENOENT" ? 404 : error.code === "EACCES" ? 403 : 500;

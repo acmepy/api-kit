@@ -23,9 +23,10 @@ export function createLogViewer(options = {}) {
     const level = stringQuery(req.query, "level");
     const source = stringQuery(req.query, "source");
     const txId = stringQuery(req.query, "txId");
+    const text = stringQuery(req.query, "text");
     const before = numberQuery(req.query, "before");
     const limit = numberQuery(req.query, "limit", 500) ?? pageSize;
-    res.json(await reader.entries(file, { level, source, txId, before, limit }));
+    res.json(await reader.entries(file, { level, source, txId, text, before, limit }));
   });
   router.use((error, _req, res, _next) => {
     const status = error instanceof LogFileError ? error.status : error.code === "ENOENT" ? 404 : error.code === "EACCES" ? 403 : 500;

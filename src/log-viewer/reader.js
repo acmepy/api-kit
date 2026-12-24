@@ -36,7 +36,8 @@ export function createLogReader({ directory, parseLine = parseLogLine } = {}) {
     return found.filter(Boolean).sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt) || a.name.localeCompare(b.name));
   }
 
-  async function entries(name, { level = "", source = "", txId = "", before, limit = 200 } = {}) {
+  async function entries(name, { level = "", source = "", txId = "", text = "", before, limit = 200 } = {}) {
+    const search = text.trim().toLowerCase();
     const { target } = await resolveFile(name);
     const handle = await open(target, "r");
     let lines;
@@ -79,6 +80,7 @@ export function createLogReader({ directory, parseLine = parseLogLine } = {}) {
         if (level && current.level !== level.toUpperCase()) return;
         if (source && current.source !== source) return;
         if (txId && current.txId?.toLowerCase() !== txId.toLowerCase()) return;
+        if (search && !current.raw.toLowerCase().includes(search)) return;
         matched++;
         if (before && current.line >= before) return;
         eligible++;

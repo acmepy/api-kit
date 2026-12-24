@@ -224,6 +224,14 @@ describe("log viewer", () => {
     assert.equal(result.body.entries[0].txId, TX);
     assert.equal(result.body.summary.byLevel.INFO, 2);
     assert.equal(result.body.transactions.length, 2);
+    const textMatch = await get(`/api/entries?file=reparto.log&level=ERROR&text=SERVICE.JS%3A2%3A2`);
+    assert.equal(textMatch.status, 200);
+    assert.equal(textMatch.body.matched, 1);
+    assert.equal(textMatch.body.entries[0].line, 4);
+    assert.deepEqual(textMatch.body.summary, result.body.summary);
+    const headerMatch = await get(`/api/entries?file=reparto.log&text=%5BREQUEST%5D&limit=1`);
+    assert.equal(headerMatch.body.matched, 2);
+    assert.equal(headerMatch.body.entries.length, 1);
     const js = await (await fetch(`${base}/assets/viewer.js`)).text();
     assert.doesNotThrow(() => new Function(js));
     assert.doesNotMatch(js, /innerHTML/);
