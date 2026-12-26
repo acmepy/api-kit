@@ -1,12 +1,12 @@
 import path from 'node:path';
 import express from 'express';
-import { access, mkdir, mkdtemp, writeFile, rename, unlink, rmdir, realpath, readdir, readFile, open, stat } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, writeFile, rename, unlink, rmdir, realpath, readdir, open, stat, appendFile, readFile } from 'node:fs/promises';
 import { EventEmitter } from 'node:events';
 import { pathToFileURL } from 'node:url';
 import yep from 'yep';
 import { Model, DataTypes, Op } from 'seq';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import crypto from 'node:crypto';
+import crypto, { randomUUID } from 'node:crypto';
 import dayjs from 'dayjs';
 import fs, { readFileSync } from 'node:fs';
 import os from 'node:os';
@@ -15,6 +15,7 @@ import { isIP } from 'node:net';
 import { verifyJwt, auth, can } from 'iam/express';
 import { RBAC } from 'iam';
 import { SeqAdapter } from 'iam/adapters';
+import { performance } from 'node:perf_hooks';
 import { createInterface } from 'node:readline';
 
 class AppError extends Error {
@@ -3720,9 +3721,9 @@ function installPingRoute({ mainRouter, routeRegistry, config }) {
   mainRouter.get(fullPath, (_req, res) => {res.json(ok({ pong: true }));});
 }
 
-function createExpressRequestContext(req) {
+function createExpressRequestContext(req, { acceptClientTxId = true } = {}) {
   return createRequestContext({
-    txId: req.headers?.["x-transaction-id"],
+    txId: acceptClientTxId ? req.headers?.["x-transaction-id"] : undefined,
     clientIp: clientIp(req),
     baseUrl: `${req.protocol}://${req.get("host")}${req.originalUrl}`,
     userId: req.user?.id,
@@ -3733,175 +3734,15 @@ function expressContextMiddleware(req, _res, next) {
   return runWithContext(createExpressRequestContext(req), next);
 }
 
-function errorHandler(err, req, res, _next) {
-  if (res.headersSent) return;
-
-  const txId = getContext()?.txId || req.headers["x-transaction-id"] || null;
-  const status = err.status || err.statusCode || (err.name === "TenantError" && err.code !== "SEQ_TENANT_CONFIG" ? 403 : 500);
-  const code = err.type === "entity.parse.failed" ? "INVALID_JSON" : err.code || "INTERNAL_ERROR";
-  const errors = err.errors && typeof err.errors === "object" ? err.errors : {};
-  const message = status >= 500 && process.env.NODE_ENV === "production" ? "Error interno" : err.message;
-
-  errorLogger(err, req, { txId, status, code, message: err.message, errors, stack: status >= 500 ? err.stack : {} });
-
-  const body = { ok: false, code, message, errors, ...(err.details && { details: err.details }), txId };
-  if (process.env.NODE_ENV === "development") body.stack = err.stack;
-
-  res.status(status).json(body);
+function serverTransactionContextMiddleware(req, _res, next) {
+  return runWithContext(createExpressRequestContext(req, { acceptClientTxId: false }), next);
 }
 
-async function createApi(conf = {}) {
-  const auditEvents = new EventEmitter();
-  const config = {
-    seq: conf.seq,
-    baseDir: conf.baseDir || process.cwd(),
-    basePath: conf.basePath || "",
-    models: conf.models || {},
-    modules: conf.modules || [],
-    paths: {
-      models: conf.paths?.models || "./models",
-      services: conf.paths?.services || "./services",
-      routers: conf.paths?.routers || "./routers",
-      schemas: conf.paths?.schemas || "./schemas",
-    },
-    auth: conf.auth,
-    tenant: normalizeTenantConfig(conf.tenant ?? conf.auth?.tenant),
-    cors: conf.cors ?? false,
-    helmet: conf.helmet ?? false,
-    compression: conf.compression ?? false,
-    rateLimit: conf.rateLimit ?? false,
-    json: conf.json ?? true,
-    text: conf.text ?? false,
-    staticModules: [],
-    updates: normalizeUpdateMounts(conf.updates, conf.baseDir || process.cwd()),
-    trustProxy: conf.trustProxy ?? false,
-    audit: normalizeAuditConfig(conf.audit),
-    openapi: conf.openapi ?? null,
-    // El manifiesto del cliente se configura de forma independiente de OpenAPI.
-    schema: normalizeSchemaDocumentConfig(conf.schema),
-    postman: conf.postman ?? null,
-    logging: conf.logging ?? false,
-    sse: conf.sse || { enabled: false },
-  };
-  setLogging(config.logging || false);
-  if (config.tenant && config.schema) config.schema.auth ??= true;
-  if (config.audit) config.audit.events = auditEvents;
+const version = "1.8.0";
 
-  validateConfig(config);
-
-  const resolvedPaths = {
-    models: path.resolve(config.baseDir, config.paths.models),
-    services: path.resolve(config.baseDir, config.paths.services),
-    routers: path.resolve(config.baseDir, config.paths.routers),
-    schemas: path.resolve(config.baseDir, config.paths.schemas),
-  };
-
-  const moduleBundle = await loadModuleBundle(config.modules, config.baseDir);
-  for (const module of moduleBundle.modules) {
-    for (const resource of [module.resource, ...(module.detailResources || [])]) configureResourceTenant(resource, config.tenant);
-  }
-  config.staticModules.push(...moduleBundle.staticModules);
-  config.installableApps = normalizeInstallableApps(config.staticModules, config.baseDir);
-  config.auth = normalizeGlobalAuth(config.auth);
-
-  const rawModuleConfigs = moduleBundle.modules;
-  const moduleConfigs = normalizeModules(rawModuleConfigs, { basePath: config.basePath, auth: config.auth });
-  const authBackend = conf.auth ? normalizeAuthBackendConfig(config.auth) : null;
-  if (authBackend) authBackend.tenant = Boolean(config.tenant);
-  const auditResource = config.audit ? createAuditResource(config.tenant) : null;
-  let authContext = null;
-  const authorize = createAuthorizer(() => authContext);
-
-  installAuditHooks(moduleConfigs, config.audit, auditResource?.model);
-
-  const explicitModels = { ...config.models };
-  if (auditResource) explicitModels.audit = auditResource.model;
-  for (const moduleConfig of moduleConfigs) {
-    const resourceModel = moduleConfig.resource?.model;
-    const modelName = resourceModel?.modelName || moduleConfig.resource?.options?.modelName || moduleConfig.resource?.model?.name;
-    if (modelName && !explicitModels[modelName]) explicitModels[modelName] = resourceModel;
-    for (const detailResource of moduleConfig.detailResources || []) {
-      const detailModel = detailResource?.model;
-      const detailModelName = detailModel?.modelName || detailResource?.options?.modelName || detailModel?.name;
-      if (detailModelName && !explicitModels[detailModelName]) explicitModels[detailModelName] = detailModel;
-    }
-  }
-
-  const modelsMap = await loadModels({seq: config.seq, explicitModels, modelsDir: resolvedPaths.models,moduleConfigs});
-  for (const model of modelsMap.values()) {
-    if (model.options?.tenant === true && config.tenant) model.options.tenant = { attribute: config.tenant.attribute };
-  }
-  registerSeqModels(config.seq, modelsMap.values());
-  if (auditResource) auditResource.model.options.indexes[0].name = `idx_${auditResource.model.tableName}_created_at`;
-
-  const routeRegistry = new RouteRegistry();
-  const modules = new Map();
-  const services = new Map();
-  const models = new Map(modelsMap);
-  const schemas = new Map();
-
-  for (const moduleConfig of moduleConfigs) {
-    const mod = await loadModule({moduleConfig, seq: config.seq, modelsMap, servicesMap: services, routeRegistry, paths: resolvedPaths, authorize});
-
-    modules.set(moduleConfig.name, mod);
-    services.set(moduleConfig.name, mod.service);
-    schemas.set(moduleConfig.name, mod.schemas);
-    if (mod.model) models.set(moduleConfig.name, mod.model);
-  }
-
-  const mainRouter = express.Router();
-  const packageInfo = await loadPackageInfo(config.baseDir);
-  const openapi = normalizeOpenApiConfig(config.openapi);
-  const postman = normalizePostmanConfig(config.postman, openapi);
-
-  if (config.trustProxy !== false && config.trustProxy !== undefined) {
-    mainRouter.use((req, _res, next) => {
-      req.app.set("trust proxy", config.trustProxy);
-      next();
-    });
-  }
-  mainRouter.use(expressContextMiddleware);
-  mainRouter.use(requestLogger);
-  await installHttpMiddleware(mainRouter, config);
-
-  installWelcomeRoute({ mainRouter, routeRegistry, config, packageInfo });
-  installPingRoute({ mainRouter, routeRegistry, config });
-  authContext = installAuthRoutes({ mainRouter, routeRegistry, config, auth: authBackend });
-  for (const mod of modules.values()) mainRouter.use(mod.mount());
-  installAuditChangesRoute({ mainRouter, routeRegistry, modules, models, config, authorize, authContext });
-  const auditSse = installAuditSseRoute({ mainRouter, routeRegistry, modules, models, config, authorize, authContext });
-  installFrontendInstallRoutes({ mainRouter, routeRegistry, config, authorize });
-  installSchemaDocumentRoute({ mainRouter, routeRegistry, modules, config, schema: config.schema, authorize });
-  installOpenApiRoute({ mainRouter, routeRegistry, modules, packageInfo, config, openapi, authorize });
-  installPostmanRoute({ mainRouter, routeRegistry, modules, packageInfo, config, postman, authorize });
-  installUpdateRoutes(mainRouter, config.updates, authorize, routeRegistry, authContext?.strategies);
-  installStaticFiles(mainRouter, config);
-
-  const app = conf.app || express();
-  app.use(mainRouter);
-  app.use(errorHandler);
-
-  return {app, router: mainRouter, errorHandler, modules, models, services, routes: routeRegistry, schemas, events: auditEvents, audit: auditSse || { sseClients: () => [] }, auth: authContext, close: async () => { auditEvents.removeAllListeners(); },
-  };
-}
-
-function registerSeqModels(seq, modelClasses) {
-  if (!seq || typeof seq.registerModel !== "function") return;
-
-  for (const modelClass of new Set(modelClasses)) {
-    if (!modelClass) continue;
-    if (!modelClass.seq && typeof modelClass.define === "function") modelClass.define(seq);
-    const modelName = modelClass.modelName || modelClass.name;
-    if (modelName && typeof seq.hasModel === "function" && seq.hasModel(modelName)) continue;
-    if (modelClass.modelName) seq.registerModel(modelClass);
-  }
-}
-
-async function loadPackageInfo(baseDir) {
-  try {
-    return JSON.parse(await readFile(path.resolve(baseDir, "package.json"), "utf8"));
-  } catch {
-    return {};
+class ForbiddenError extends AppError {
+  constructor(message = "Acceso denegado", { cause = null } = {}) {
+    super(message, { status: 403, code: "FORBIDDEN", cause });
   }
 }
 
@@ -3998,7 +3839,7 @@ function createLogReader({ directory, parseLine = parseLogLine } = {}) {
     return found.filter(Boolean).sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt) || a.name.localeCompare(b.name));
   }
 
-  async function entries(name, { level = "", source = "", txId = "", text = "", before, limit = 200 } = {}) {
+  async function entries(name, { level = "", source = "", txId = "", text = "", before, limit = 200, maxBytes, includeSummary = true } = {}) {
     const search = text.trim().toLowerCase();
     const { target } = await resolveFile(name);
     const handle = await open(target, "r");
@@ -4006,6 +3847,7 @@ function createLogReader({ directory, parseLine = parseLogLine } = {}) {
     try {
       const info = await handle.stat();
       if (!info.isFile()) throw new LogFileError("Archivo de log no valido", 400);
+      const start = maxBytes === undefined ? 0 : Math.max(0, info.size - maxBytes);
       const levels = new Set();
       const sources = new Set();
       const byLevel = {};
@@ -4022,23 +3864,25 @@ function createLogReader({ directory, parseLine = parseLogLine } = {}) {
         if (["INFO", "TRACE"].includes(current.level) && [current.source, current.scope].some(value => value?.toUpperCase() === "LOG")) return;
         current.txId ||= extractTxId(current.raw);
         current.durationMs ??= extractDurationMs(current.message, current.scope);
-        total++;
-        levels.add(current.level);
-        sources.add(current.source);
-        byLevel[current.level] = (byLevel[current.level] || 0) + 1;
-        if (current.txId) {
-          const key = current.txId.toLowerCase();
-          let transaction = transactions.get(key);
-          if (!transaction) {
-            transaction = { txId: current.txId, count: 0, errorCount: 0, firstLine: current.line, lastLine: current.line, timestamp: current.timestamp };
-            transactions.set(key, transaction);
+        if (includeSummary) {
+          total++;
+          levels.add(current.level);
+          sources.add(current.source);
+          byLevel[current.level] = (byLevel[current.level] || 0) + 1;
+          if (current.txId) {
+            const key = current.txId.toLowerCase();
+            let transaction = transactions.get(key);
+            if (!transaction) {
+              transaction = { txId: current.txId, count: 0, errorCount: 0, firstLine: current.line, lastLine: current.line, timestamp: current.timestamp };
+              transactions.set(key, transaction);
+            }
+            transaction.count++;
+            if (["ERROR", "FATAL"].includes(current.level)) transaction.errorCount++;
+            transaction.lastLine = current.line;
+            transaction.timestamp = current.timestamp;
+          } else {
+            withoutTxId++;
           }
-          transaction.count++;
-          if (["ERROR", "FATAL"].includes(current.level)) transaction.errorCount++;
-          transaction.lastLine = current.line;
-          transaction.timestamp = current.timestamp;
-        } else {
-          withoutTxId++;
         }
         if (level && current.level !== level.toUpperCase()) return;
         if (source && current.source !== source) return;
@@ -4052,11 +3896,12 @@ function createLogReader({ directory, parseLine = parseLogLine } = {}) {
         selected.push(current);
       };
       if (info.size > 0) {
-        const stream = handle.createReadStream({ encoding: "utf8", autoClose: false, start: 0, end: info.size - 1 });
+        const stream = handle.createReadStream({ encoding: "utf8", autoClose: false, start, end: info.size - 1 });
         lines = createInterface({ input: stream, crlfDelay: Infinity });
         try {
           for await (const line of lines) {
             lineNumber++;
+            if (start && lineNumber === 1) continue;
             const parsed = parseLine(line);
             if (parsed) {
               consume();
@@ -4075,6 +3920,7 @@ function createLogReader({ directory, parseLine = parseLogLine } = {}) {
       return {
         file: { name, size: info.size, modifiedAt: info.mtime.toISOString() },
         entries: selected.reverse(), total, matched,
+        ...(maxBytes !== undefined && { truncated: start > 0 || eligible > limit }),
         facets: { levels: [...levels].sort(), sources: [...sources].sort() },
         summary: { byLevel, transactions: transactions.size, withoutTxId },
         transactions: [...transactions.values()].sort((a, b) => b.lastLine - a.lastLine),
@@ -4083,6 +3929,685 @@ function createLogReader({ directory, parseLine = parseLogLine } = {}) {
     } finally { await handle.close(); }
   }
   return { files, entries };
+}
+
+const segmentName = /^diagnostics-\d{16}-[\da-f-]{36}\.jsonl$/;
+const prefix = "diagnostics-";
+
+function createDiagnosticJournal({ directory, maxBytes, maxFiles, maxPending }) {
+  let tail = Promise.resolve();
+  let queued = 0;
+  let active;
+
+  async function segments() {
+    try {
+      const entries = await readdir(directory, { withFileTypes: true });
+      return entries.filter(entry => entry.isFile() && segmentName.test(entry.name))
+        .map(entry => entry.name).sort().reverse();
+    } catch (error) {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    }
+  }
+
+  async function write(line) {
+    try {
+      if (active && active.size + line.length <= maxBytes) {
+        await appendFile(path.join(directory, active.name), line, { flag: "a", mode: 0o600 });
+        active.size += line.length;
+        return;
+      }
+      await mkdir(directory, { recursive: true, mode: 0o700 });
+      const existing = await segments();
+      const previous = Number(existing[0]?.slice(prefix.length, prefix.length + 16)) || 0;
+      const sequence = String(Math.max(Date.now(), previous + 1)).padStart(16, "0");
+      const name = `${prefix}${sequence}-${randomUUID()}.jsonl`;
+      await appendFile(path.join(directory, name), line, { flag: "ax", mode: 0o600 });
+      active = { name, size: line.length };
+      for (const expired of existing.slice(maxFiles - 1)) {
+        try { await unlink(path.join(directory, expired)); }
+        catch (error) { if (error.code !== "ENOENT") throw error; }
+      }
+    } catch (error) {
+      // A failed append may have written part of a line. Start a new segment next time.
+      active = undefined;
+      throw error;
+    }
+  }
+
+  async function append(record) {
+    const line = Buffer.from(`${JSON.stringify(record)}\n`, "utf8");
+    if (line.length > maxBytes) throw Object.assign(new Error("El diagnóstico supera el tamaño del archivo"), { code: "DIAGNOSTIC_TOO_LARGE" });
+    if (queued >= maxPending) throw Object.assign(new Error("La cola de diagnósticos está llena"), { code: "DIAGNOSTIC_QUEUE_FULL" });
+    queued++;
+    const job = tail.then(() => write(line)).finally(() => { queued--; });
+    tail = job.catch(() => {});
+    return job;
+  }
+
+  async function readLines(name) {
+    let handle;
+    try {
+      handle = await open(path.join(directory, name), "r");
+      const { size } = await handle.stat();
+      const bytes = Math.min(size, maxBytes);
+      const start = size - bytes;
+      const buffer = Buffer.allocUnsafe(bytes);
+      let read = 0;
+      while (read < bytes) {
+        const result = await handle.read(buffer, read, bytes - read, start + read);
+        if (!result.bytesRead) break;
+        read += result.bytesRead;
+      }
+      const lines = buffer.toString("utf8", 0, read).split("\n");
+      lines.pop(); // Only newline-terminated records are complete.
+      if (start) lines.shift();
+      return lines;
+    } catch (error) {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    } finally {
+      await handle?.close();
+    }
+  }
+
+  async function* records() {
+    for (const name of (await segments()).slice(0, maxFiles)) {
+      const lines = await readLines(name);
+      for (let i = lines.length - 1; i >= 0; i--) {
+        let record;
+        try { record = JSON.parse(lines[i]); }
+        catch { continue; }
+        if (typeof record?.data?.txId === "string" && typeof record.userId === "string") yield record;
+      }
+    }
+  }
+
+  return { append, records, flush: () => tail };
+}
+
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const retentionMs = 24 * 60 * 60 * 1000;
+
+function diagnosticCode(value) {
+  return typeof value === "string" && /^[a-z][a-z0-9_.:-]{0,63}$/i.test(value) ? value : null;
+}
+
+function logTimestamp(value) {
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:?\d{2})?$/.test(value) ? value : null;
+}
+
+function clientVersion(value) {
+  return typeof value === "string" && /^[0-9][a-z0-9.+_-]{0,63}$/i.test(value) ? value : null;
+}
+
+function sessionInfo(session) {
+  return {
+    authenticated: true,
+    userId: session.user.id,
+    tenantId: session.tenantId ?? null,
+    client: {
+      appName: diagnosticCode(session.options?.client?.appName),
+      appVersion: clientVersion(session.options?.client?.appVersion),
+      apiKitVersion: clientVersion(session.options?.client?.version),
+    },
+  };
+}
+
+function createTransactionDiagnostics({ tenant, logs, storage, baseDir, maxTransactions, auditModel, mountPath }) {
+  const recent = new Map();
+  const pending = new Map();
+  const reader = logs && createLogReader({ directory: path.resolve(baseDir, logs.directory) });
+  const journal = createDiagnosticJournal({ ...storage, directory: path.resolve(baseDir, storage.directory),
+    maxPending: Math.min(maxTransactions, 256) });
+  let closed = false;
+
+  async function persist(record) {
+    try {
+      await journal.append(record);
+      return true;
+    } catch (error) {
+      log("error", "diagnostics.persist", { code: diagnosticCode(error.code) });
+      return false;
+    }
+  }
+
+  function track(req, res, next) {
+    const context = getContext();
+    const { txId } = context;
+    const start = performance.now();
+    res.set("X-Transaction-Id", txId);
+    if (req.path === mountPath || req.path.startsWith(`${mountPath}/`)) return next();
+    res.on("finish", () => {
+      const session = req.session;
+      if (closed || session?.user?.id == null || (tenant && session.tenantId == null)) return;
+      const now = Date.now();
+      for (const [id, item] of recent) {
+        if (now - item.finishedAt < retentionMs && recent.size < maxTransactions) break;
+        recent.delete(id);
+      }
+      const record = {
+        userId: String(session.user.id),
+        tenantId: session.tenantId,
+        finishedAt: now,
+        session: sessionInfo(session),
+        data: {
+          txId,
+          timestamp: new Date(now).toISOString(),
+          request: {
+            method: req.method,
+            route: typeof req.route?.path === "string" ? req.route.path : null,
+            status: res.statusCode,
+            durationMs: Math.round(performance.now() - start),
+          },
+          error: res.statusCode >= 400 ? { code: diagnosticCode(res.locals.diagnosticErrorCode) } : null,
+        },
+      };
+      recent.set(txId, record);
+      if (record.data.error) {
+        const write = runWithContext(context, () => persist(record)).finally(() => pending.delete(txId));
+        pending.set(txId, write);
+      }
+    });
+    next();
+  }
+
+  function visible(record, session, readAny) {
+    return record &&
+      (!tenant || (session.tenantId != null && record.tenantId === session.tenantId)) &&
+      (readAny || record.userId === String(session.user.id));
+  }
+
+  async function find(txId, session, readAny, { persisted = false } = {}) {
+    if (typeof txId !== "string" || !uuid.test(txId)) throw new NotFoundError("Petición");
+    const id = txId.toLowerCase();
+    const cached = recent.get(id);
+    if (!persisted && cached && Date.now() - cached.finishedAt < retentionMs) {
+      if (!visible(cached, session, readAny)) throw new NotFoundError("Petición");
+      return cached;
+    }
+    await pending.get(id);
+    for await (const record of journal.records()) {
+      if (record.data.txId !== id) continue;
+      if (!visible(record, session, readAny)) break;
+      return record;
+    }
+    throw new NotFoundError("Petición");
+  }
+
+  async function errors(session, readAny) {
+    const records = new Map();
+    for (const record of [...recent.values()].reverse()) {
+      if (!record.data.error || Date.now() - record.finishedAt >= retentionMs || !visible(record, session, readAny)) continue;
+      records.set(record.data.txId, record);
+      if (records.size === 50) break;
+    }
+    try {
+      let count = 0;
+      for await (const record of journal.records()) {
+        if (record.snapshot || !record.data.error || !visible(record, session, readAny)) continue;
+        records.set(record.data.txId, record);
+        if (++count === 50) break;
+      }
+    } catch (error) {
+      log("error", "diagnostics.readJournal", { code: diagnosticCode(error.code) });
+    }
+    return [...records.values()].sort((a, b) => b.finishedAt - a.finishedAt ||
+      b.data.txId.localeCompare(a.data.txId)).slice(0, 50).map(record => record.data);
+  }
+
+  async function saveSnapshot(record, snapshot) {
+    return persist({ ...record, snapshot });
+  }
+
+  async function readLogs(txId) {
+    let files;
+    try { files = await reader.files(); }
+    catch (error) {
+      if (error.code === "ENOENT") return { status: "unknown", entries: [], truncated: false };
+      throw error;
+    }
+    const entries = [];
+    let remaining = logs.maxBytes;
+    let truncated = files.length > logs.maxFiles;
+    for (const file of files.slice(0, logs.maxFiles)) {
+      if (remaining <= 0 || entries.length >= logs.maxEntries) {
+        truncated = true;
+        break;
+      }
+      try {
+        const result = await reader.entries(file.name, {
+          txId,
+          limit: logs.maxEntries - entries.length,
+          maxBytes: remaining,
+          includeSummary: false,
+        });
+        remaining -= Math.min(remaining, result.file.size);
+        truncated ||= result.truncated;
+        entries.push(...result.entries.map(entry => ({
+          timestamp: logTimestamp(entry.timestamp),
+          level: diagnosticCode(entry.level),
+          source: diagnosticCode(entry.source),
+          event: diagnosticCode(entry.scope),
+          durationMs: entry.durationMs,
+        })));
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+        truncated = true;
+      }
+    }
+    entries.sort((a, b) => (b.timestamp || "").localeCompare(a.timestamp || ""));
+    return { status: "available", entries, truncated };
+  }
+
+  async function readAudit(txId, session) {
+    const rows = await auditModel.findAll({
+      attributes: ["action", "tableName", "createdAt"],
+      where: { txId, ...(tenant && { [tenant.attribute]: session.tenantId }) },
+      order: [["id", "DESC"]],
+      limit: 101,
+    });
+    return {
+      entries: rows.slice(0, 100).map(row => {
+        const date = row.get("createdAt");
+        return { action: row.get("action"), table: row.get("tableName"), timestamp: date instanceof Date ? date.toISOString() : date ?? null };
+      }),
+      truncated: rows.length > 100,
+    };
+  }
+
+  async function close() {
+    closed = true;
+    await journal.flush();
+    recent.clear();
+  }
+
+  return { track, find, errors, saveSnapshot, readLogs, readAudit, close };
+}
+
+const statuses = new Set(["healthy", "degraded", "unhealthy", "unknown"]);
+const namespace = "diagnostics";
+const sectionPermissions = new Map([
+  ["system", "system"], ["database", "database"], ["session", "session"],
+  ["transaction", "transactions"], ["logs", "logs"], ["audit", "audit"],
+]);
+
+function positiveInteger(value, fallback, max, name) {
+  if (value === undefined) return fallback;
+  if (!Number.isInteger(value) || value < 1 || value > max) throw new ConfigError(`${name} debe estar entre 1 y ${max}`);
+  return value;
+}
+
+function normalizeDiagnostics(options, auth) {
+  if (!options || options.enabled === false) return null;
+  if (options !== true && (typeof options !== "object" || Array.isArray(options))) throw new ConfigError("diagnostics requiere una configuración");
+  if (!auth) throw new ConfigError("diagnostics requiere autenticación IAM");
+  const logs = options.logs;
+  const storage = options.storage ?? {};
+  if (typeof storage !== "object" || Array.isArray(storage) ||
+      (storage.directory !== undefined && (typeof storage.directory !== "string" || !storage.directory.trim()))) {
+    throw new ConfigError("diagnostics.storage requiere un directorio válido");
+  }
+  if (logs && (typeof logs.directory !== "string" || !logs.directory.trim())) throw new ConfigError("diagnostics.logs requiere directory");
+  const checks = new Map(Object.entries(options.checks || {}));
+  for (const [name, check] of checks) {
+    if (!/^[a-z][a-z0-9_-]{0,63}$/i.test(name) || typeof check?.check !== "function" ||
+        typeof check.permission !== "string" || !check.permission.trim()) {
+      throw new ConfigError(`Diagnóstico personalizado inválido: ${name}`);
+    }
+  }
+  return {
+    system: options.system !== false,
+    session: options.session !== false,
+    database: options.database !== false,
+    audit: options.audit === true,
+    timeoutMs: positiveInteger(options.timeoutMs, 1500, 30000, "diagnostics.timeoutMs"),
+    maxTransactions: positiveInteger(options.maxTransactions, 2000, 50000, "diagnostics.maxTransactions"),
+    storage: {
+      directory: storage.directory ?? "./log/diagnostics",
+      maxBytes: positiveInteger(storage.maxBytes, 4 * 1024 * 1024, 16 * 1024 * 1024, "diagnostics.storage.maxBytes"),
+      maxFiles: positiveInteger(storage.maxFiles, 8, 64, "diagnostics.storage.maxFiles"),
+    },
+    logs: logs && {
+      directory: logs.directory,
+      maxFiles: positiveInteger(logs.maxFiles, 8, 50, "diagnostics.logs.maxFiles"),
+      maxBytes: positiveInteger(logs.maxBytes, 8 * 1024 * 1024, 64 * 1024 * 1024, "diagnostics.logs.maxBytes"),
+      maxEntries: positiveInteger(logs.maxEntries, 100, 500, "diagnostics.logs.maxEntries"),
+    },
+    checks,
+  };
+}
+
+function timedProbe(check, timeoutMs) {
+  let pending;
+  return context => {
+    if (pending) return Promise.resolve({ status: "unknown", code: "CHECK_BUSY", durationMs: null });
+    const signal = AbortSignal.timeout(timeoutMs);
+    const started = performance.now();
+    let onTimeout;
+    pending = Promise.resolve().then(() => check({ ...context, signal })).finally(() => { pending = null; });
+    const timeout = new Promise(resolve => {
+      onTimeout = () => resolve({ status: "unknown", code: "CHECK_TIMEOUT" });
+      signal.addEventListener("abort", onTimeout, { once: true });
+    });
+    return Promise.race([pending, timeout]).then(result => ({
+      status: statuses.has(result?.status) ? result.status : "unknown",
+      code: diagnosticCode(result?.code),
+    }), () => ({ status: "unhealthy", code: "CHECK_FAILED" })).then(result => ({
+      ...result, durationMs: Math.round(performance.now() - started),
+    })).finally(() => signal.removeEventListener("abort", onTimeout));
+  };
+}
+
+function createDiagnostics({ config, auditModel }) {
+  const options = config.diagnostics;
+  if (!options) return null;
+  const mountPath = joinPaths(config.basePath, "/diagnostics");
+  const transactions = createTransactionDiagnostics({
+    ...options, tenant: config.tenant, baseDir: config.baseDir, auditModel, mountPath,
+  });
+  return {
+    track: transactions.track,
+    close: transactions.close,
+    install({ mainRouter, routeRegistry, authContext, authorize, packageInfo }) {
+      const auth = { required: true, strategies: authContext.strategies };
+      const permission = key => `${namespace}.${key}.read`;
+      const can = (req, key) => authContext.rbac.can(req.session.user.id, permission(key));
+      const readAny = req => authContext.rbac.can(req.session.user.id, "diagnostics.transactions.readAny");
+      const packageVersions = () => ({ application: packageInfo.version ?? null, apiKit: version, node: process.versions.node });
+      const database = timedProbe(async () => {
+        if (typeof config.seq.authenticate !== "function") return { status: "unknown" };
+        const result = await config.seq.authenticate();
+        return { status: result === false ? "unhealthy" : "healthy" };
+      }, options.timeoutMs);
+      const system = async req => {
+        const db = options.database && await can(req, "database") ? await database() : null;
+        return {
+          status: db?.status ?? "healthy",
+          application: packageInfo.name ?? null,
+          versions: packageVersions(),
+          uptimeSeconds: Math.floor(process.uptime()),
+          ...(db && { database: db }),
+        };
+      };
+      const probes = new Map([...options.checks].map(([name, check]) => [name, timedProbe(check.check, options.timeoutMs)]));
+      const availableChecks = async req => {
+        const items = [];
+        for (const [name, check] of options.checks) {
+          if (await authContext.rbac.can(req.session.user.id, check.permission)) items.push({ name, description: check.description ?? null });
+        }
+        return items;
+      };
+      const find = async (req, txId = req.params.txId, options) => transactions.find(txId, req.session, await readAny(req), options);
+      function route(method, path, name, key, handler) {
+        const expressPath = joinPaths(mountPath, path);
+        const permissions = [permission(key)];
+        routeRegistry.register({ module: namespace, operationId: `${namespace}.${name}`, method, expressPath,
+          openApiPath: expressPath.replace(/:(\w+)/g, "{$1}"), serviceMethod: name, auth, permissions,
+          summary: name, description: "", tags: [namespace], deprecated: false });
+        mainRouter[method](expressPath, authorize({ auth, permissions }), async (req, res) => {
+          const data = await handler(req);
+          log("info", "diagnostics.read", { operation: name, userId: req.session.user.id, tenantId: req.session.tenantId,
+            targetTxId: req.params.txId || (name === "snapshot" ? req.body?.txId : undefined) });
+          res.set("Cache-Control", "no-store").json(ok(data));
+        });
+      }
+      const get = (path, name, key, handler) => route("get", path, name, key, handler);
+      if (options.system) get("/system", "system", "system", system);
+      if (options.database) get("/database", "database", "database", () => database());
+      if (options.session) get("/session", "session", "session", req => sessionInfo(req.session));
+      get("/version", "version", "system", packageVersions);
+      get("/permissions", "permissions", "permissions", async req => {
+        const targetPermission = diagnosticCode(req.query.permission);
+        if (!targetPermission) throw new ValidationError("Se requiere un permiso válido");
+        return { permission: targetPermission, allowed: await authContext.rbac.can(req.session.user.id, targetPermission) };
+      });
+      get("/tx/:txId", "transaction", "transactions", async req => (await find(req)).data);
+      get("/errors", "errors", "transactions", async req => transactions.errors(req.session, await readAny(req)));
+      if (options.logs) get("/tx/:txId/logs", "logs", "logs", async req => {
+        if (!await can(req, "transactions")) throw new ForbiddenError();
+        const { data: { txId } } = await find(req);
+        return transactions.readLogs(txId);
+      });
+      if (options.audit && auditModel) get("/tx/:txId/audit", "audit", "audit", async req => {
+        if (!await can(req, "transactions")) throw new ForbiddenError();
+        const { data: { txId } } = await find(req);
+        return transactions.readAudit(txId, req.session);
+      });
+      get("/checks", "checks", "checks", availableChecks);
+      get("/services", "services", "checks", availableChecks);
+      get("/checks/:name", "check", "checks", async req => {
+        const check = options.checks.get(req.params.name);
+        if (!check || !await authContext.rbac.can(req.session.user.id, check.permission)) throw new NotFoundError("Diagnóstico");
+        return probes.get(req.params.name)({ userId: req.session.user.id, tenantId: req.session.tenantId ?? null });
+      });
+      const sections = new Map([
+        ...(options.system ? [["system", system]] : []),
+        ...(options.database ? [["database", () => database()]] : []),
+        ...(options.session ? [["session", (req, record) => record?.session ?? sessionInfo(req.session)]] : []),
+        ["transaction", (_req, record) => record.data],
+        ...(options.logs ? [["logs", (_req, record) => transactions.readLogs(record.data.txId)]] : []),
+        ...(options.audit && auditModel ? [["audit", (req, record) => transactions.readAudit(record.data.txId, req.session)]] : []),
+      ]);
+      get("", "summary", "summary", async req => {
+        const available = [];
+        for (const name of sections.keys()) if (await can(req, sectionPermissions.get(name))) available.push(name);
+        return { available };
+      });
+      get("/tx/:txId/snapshot", "savedSnapshot", "summary", async req => {
+        if (!await can(req, "transactions")) throw new ForbiddenError();
+        const record = await find(req, req.params.txId, { persisted: true });
+        if (!record.snapshot) throw new NotFoundError("Snapshot");
+        const { timestamp } = record.snapshot;
+        const allowed = { txId: record.data.txId, timestamp, stored: true };
+        for (const [name, key] of sectionPermissions) {
+          if (!Object.hasOwn(record.snapshot, name) || !await can(req, key)) continue;
+          allowed[name] = record.snapshot[name];
+        }
+        if (allowed.system?.database && !await can(req, "database")) {
+          allowed.system = { ...allowed.system, status: "unknown" };
+          delete allowed.system.database;
+        }
+        return allowed;
+      });
+      route("post", "/snapshot", "snapshot", "summary", async req => {
+        const { txId, include } = req.body || {};
+        if (!Array.isArray(include) || !include.length || include.length > sections.size ||
+            !include.every(name => sections.has(name))) throw new ValidationError("Se requieren secciones de diagnóstico disponibles");
+        const requiresTx = include.some(name => ["transaction", "logs", "audit"].includes(name));
+        if ((requiresTx || txId !== undefined) && typeof txId !== "string") throw new ValidationError("Se requiere txId");
+        let record;
+        if (txId !== undefined) {
+          if (!await can(req, "transactions")) throw new ForbiddenError();
+          record = await find(req, txId);
+        }
+        const result = { timestamp: new Date().toISOString(), ...(record && { txId: record.data.txId }) };
+        for (const name of new Set(include)) {
+          if (!await can(req, sectionPermissions.get(name))) throw new ForbiddenError();
+          result[name] = await sections.get(name)(req, record);
+        }
+        if (record) result.stored = await transactions.saveSnapshot(record, result);
+        return result;
+      });
+    },
+  };
+}
+
+function errorHandler(err, req, res, _next) {
+  if (res.headersSent) return;
+
+  const txId = getContext()?.txId || req.headers["x-transaction-id"] || null;
+  const status = err.status || err.statusCode || (err.name === "TenantError" && err.code !== "SEQ_TENANT_CONFIG" ? 403 : 500);
+  const code = err.type === "entity.parse.failed" ? "INVALID_JSON" : err.code || "INTERNAL_ERROR";
+  if (res.locals) res.locals.diagnosticErrorCode = code;
+  const errors = err.errors && typeof err.errors === "object" ? err.errors : {};
+  const message = status >= 500 && process.env.NODE_ENV === "production" ? "Error interno" : err.message;
+
+  errorLogger(err, req, { txId, status, code, message: err.message, errors, stack: status >= 500 ? err.stack : {} });
+
+  const body = { ok: false, code, message, errors, ...(err.details && { details: err.details }), txId };
+  if (process.env.NODE_ENV === "development") body.stack = err.stack;
+
+  res.status(status).json(body);
+}
+
+async function createApi(conf = {}) {
+  const auditEvents = new EventEmitter();
+  const config = {
+    seq: conf.seq,
+    baseDir: conf.baseDir || process.cwd(),
+    basePath: conf.basePath || "",
+    models: conf.models || {},
+    modules: conf.modules || [],
+    paths: {
+      models: conf.paths?.models || "./models",
+      services: conf.paths?.services || "./services",
+      routers: conf.paths?.routers || "./routers",
+      schemas: conf.paths?.schemas || "./schemas",
+    },
+    auth: conf.auth,
+    tenant: normalizeTenantConfig(conf.tenant ?? conf.auth?.tenant),
+    cors: conf.cors ?? false,
+    helmet: conf.helmet ?? false,
+    compression: conf.compression ?? false,
+    rateLimit: conf.rateLimit ?? false,
+    json: conf.json ?? true,
+    text: conf.text ?? false,
+    staticModules: [],
+    updates: normalizeUpdateMounts(conf.updates, conf.baseDir || process.cwd()),
+    trustProxy: conf.trustProxy ?? false,
+    audit: normalizeAuditConfig(conf.audit),
+    diagnostics: normalizeDiagnostics(conf.diagnostics, conf.auth),
+    openapi: conf.openapi ?? null,
+    // El manifiesto del cliente se configura de forma independiente de OpenAPI.
+    schema: normalizeSchemaDocumentConfig(conf.schema),
+    postman: conf.postman ?? null,
+    logging: conf.logging ?? false,
+    sse: conf.sse || { enabled: false },
+  };
+  setLogging(config.logging || false);
+  if (config.tenant && config.schema) config.schema.auth ??= true;
+  if (config.audit) config.audit.events = auditEvents;
+
+  validateConfig(config);
+
+  const resolvedPaths = {
+    models: path.resolve(config.baseDir, config.paths.models),
+    services: path.resolve(config.baseDir, config.paths.services),
+    routers: path.resolve(config.baseDir, config.paths.routers),
+    schemas: path.resolve(config.baseDir, config.paths.schemas),
+  };
+
+  const moduleBundle = await loadModuleBundle(config.modules, config.baseDir);
+  for (const module of moduleBundle.modules) {
+    for (const resource of [module.resource, ...(module.detailResources || [])]) configureResourceTenant(resource, config.tenant);
+  }
+  config.staticModules.push(...moduleBundle.staticModules);
+  config.installableApps = normalizeInstallableApps(config.staticModules, config.baseDir);
+  config.auth = normalizeGlobalAuth(config.auth);
+
+  const rawModuleConfigs = moduleBundle.modules;
+  const moduleConfigs = normalizeModules(rawModuleConfigs, { basePath: config.basePath, auth: config.auth });
+  const authBackend = conf.auth ? normalizeAuthBackendConfig(config.auth) : null;
+  if (authBackend) authBackend.tenant = Boolean(config.tenant);
+  const auditResource = config.audit ? createAuditResource(config.tenant) : null;
+  const diagnostics = createDiagnostics({ config, auditModel: auditResource?.model });
+  let authContext = null;
+  const authorize = createAuthorizer(() => authContext);
+
+  installAuditHooks(moduleConfigs, config.audit, auditResource?.model);
+
+  const explicitModels = { ...config.models };
+  if (auditResource) explicitModels.audit = auditResource.model;
+  for (const moduleConfig of moduleConfigs) {
+    const resourceModel = moduleConfig.resource?.model;
+    const modelName = resourceModel?.modelName || moduleConfig.resource?.options?.modelName || moduleConfig.resource?.model?.name;
+    if (modelName && !explicitModels[modelName]) explicitModels[modelName] = resourceModel;
+    for (const detailResource of moduleConfig.detailResources || []) {
+      const detailModel = detailResource?.model;
+      const detailModelName = detailModel?.modelName || detailResource?.options?.modelName || detailModel?.name;
+      if (detailModelName && !explicitModels[detailModelName]) explicitModels[detailModelName] = detailModel;
+    }
+  }
+
+  const modelsMap = await loadModels({seq: config.seq, explicitModels, modelsDir: resolvedPaths.models,moduleConfigs});
+  for (const model of modelsMap.values()) {
+    if (model.options?.tenant === true && config.tenant) model.options.tenant = { attribute: config.tenant.attribute };
+  }
+  registerSeqModels(config.seq, modelsMap.values());
+  if (auditResource) auditResource.model.options.indexes[0].name = `idx_${auditResource.model.tableName}_created_at`;
+
+  const routeRegistry = new RouteRegistry();
+  const modules = new Map();
+  const services = new Map();
+  const models = new Map(modelsMap);
+  const schemas = new Map();
+
+  for (const moduleConfig of moduleConfigs) {
+    const mod = await loadModule({moduleConfig, seq: config.seq, modelsMap, servicesMap: services, routeRegistry, paths: resolvedPaths, authorize});
+
+    modules.set(moduleConfig.name, mod);
+    services.set(moduleConfig.name, mod.service);
+    schemas.set(moduleConfig.name, mod.schemas);
+    if (mod.model) models.set(moduleConfig.name, mod.model);
+  }
+
+  const mainRouter = express.Router();
+  const packageInfo = await loadPackageInfo(config.baseDir);
+  const openapi = normalizeOpenApiConfig(config.openapi);
+  const postman = normalizePostmanConfig(config.postman, openapi);
+
+  if (config.trustProxy !== false && config.trustProxy !== undefined) {
+    mainRouter.use((req, _res, next) => {
+      req.app.set("trust proxy", config.trustProxy);
+      next();
+    });
+  }
+  mainRouter.use(diagnostics ? serverTransactionContextMiddleware : expressContextMiddleware);
+  if (diagnostics) mainRouter.use(diagnostics.track);
+  mainRouter.use(requestLogger);
+  await installHttpMiddleware(mainRouter, config);
+
+  installWelcomeRoute({ mainRouter, routeRegistry, config, packageInfo });
+  installPingRoute({ mainRouter, routeRegistry, config });
+  authContext = installAuthRoutes({ mainRouter, routeRegistry, config, auth: authBackend });
+  diagnostics?.install({ mainRouter, routeRegistry, authorize, authContext, packageInfo });
+  for (const mod of modules.values()) mainRouter.use(mod.mount());
+  installAuditChangesRoute({ mainRouter, routeRegistry, modules, models, config, authorize, authContext });
+  const auditSse = installAuditSseRoute({ mainRouter, routeRegistry, modules, models, config, authorize, authContext });
+  installFrontendInstallRoutes({ mainRouter, routeRegistry, config, authorize });
+  installSchemaDocumentRoute({ mainRouter, routeRegistry, modules, config, schema: config.schema, authorize });
+  installOpenApiRoute({ mainRouter, routeRegistry, modules, packageInfo, config, openapi, authorize });
+  installPostmanRoute({ mainRouter, routeRegistry, modules, packageInfo, config, postman, authorize });
+  installUpdateRoutes(mainRouter, config.updates, authorize, routeRegistry, authContext?.strategies);
+  installStaticFiles(mainRouter, config);
+
+  const app = conf.app || express();
+  app.use(mainRouter);
+  app.use(errorHandler);
+
+  return {app, router: mainRouter, errorHandler, modules, models, services, routes: routeRegistry, schemas, events: auditEvents, audit: auditSse || { sseClients: () => [] }, auth: authContext, close: async () => { await diagnostics?.close(); auditEvents.removeAllListeners(); },
+  };
+}
+
+function registerSeqModels(seq, modelClasses) {
+  if (!seq || typeof seq.registerModel !== "function") return;
+
+  for (const modelClass of new Set(modelClasses)) {
+    if (!modelClass) continue;
+    if (!modelClass.seq && typeof modelClass.define === "function") modelClass.define(seq);
+    const modelName = modelClass.modelName || modelClass.name;
+    if (modelName && typeof seq.hasModel === "function" && seq.hasModel(modelName)) continue;
+    if (modelClass.modelName) seq.registerModel(modelClass);
+  }
+}
+
+async function loadPackageInfo(baseDir) {
+  try {
+    return JSON.parse(await readFile(path.resolve(baseDir, "package.json"), "utf8"));
+  } catch {
+    return {};
+  }
 }
 
 function viewerBrowser() {
@@ -4325,8 +4850,6 @@ function viewerBrowser() {
   entries();
 }
 
-const version = "1.7.19";
-
 /** Standalone Express router: the host chooses its mount point and authorization. */
 function createLogViewer(options = {}) {
   const reader = createLogReader(options);
@@ -4386,12 +4909,6 @@ class AuthRequiredError extends AppError {
   constructor(message = "Autenticacion requerida", { cause = null, headers = null } = {}) {
     super(message, { status: 401, code: "AUTH_REQUIRED", cause });
     this.headers = headers;
-  }
-}
-
-class ForbiddenError extends AppError {
-  constructor(message = "Acceso denegado", { cause = null } = {}) {
-    super(message, { status: 403, code: "FORBIDDEN", cause });
   }
 }
 

@@ -20,6 +20,7 @@ const external = (id) => (
   id.startsWith("node:") ||
   [
     "adm-zip",
+    "api/log/viewer",
     "compression",
     "cors",
     "dayjs",
@@ -44,7 +45,8 @@ const bundles = [
   ["src/client/index.js", "dist/api-client", "api-client.d.ts"],
   ["src/vue/index.js", "dist/api-vue", "api-vue.d.ts"],
   ["src/cli/index.js", "dist/api-cli", "api-cli.d.ts"],
-  ["src/log-viewer/index.js", "dist/api-log-viewer", "api-log-viewer.d.ts"],
+  ["src/log/viewer/index.js", "dist/api-log-viewer", "api-log-viewer.d.ts"],
+  ["src/log/viewer/legacy.js", "dist/api-log-viewer-legacy", "api-log-viewer-legacy.d.ts"],
 ];
 
 function declarationFile(source, fileName) {
@@ -67,7 +69,7 @@ function createBundle(input, outputName, declaration, shouldMinify = false) {
     plugins: [
       packageVersion(),
       declarationFile(`types/${declaration}`, declaration),
-      ...(["src/server/index.js", "src/log-viewer/index.js"].includes(input) ? [logViewerAssets()] : []),
+      ...(["src/server/index.js", "src/log/viewer/index.js"].includes(input) ? [logViewerAssets()] : []),
       ...(input === "src/server/index.js" ? [importAssets(), updateAssets()] : []),
       ...(shouldMinify ? [terser()] : []),
     ],
@@ -83,8 +85,8 @@ function logViewerAssets() {
   return {
     name: "log-viewer-assets",
     generateBundle() {
-      for (const name of readdirSync("src/log-viewer/assets")) {
-        this.emitFile({ type: "asset", fileName: `assets/${name}`, source: readFileSync(`src/log-viewer/assets/${name}`) });
+      for (const name of readdirSync("src/log/viewer/assets")) {
+        this.emitFile({ type: "asset", fileName: `assets/${name}`, source: readFileSync(`src/log/viewer/assets/${name}`) });
       }
     },
   };

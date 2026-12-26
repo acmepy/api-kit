@@ -1,9 +1,9 @@
 import express from "express";
-import { createLogReader, LogFileError } from "./reader.js";
+import { createLogReader, LogFileError } from "../core/reader.js";
 import { renderPage, stylesheet, bootstrapStylesheet } from "./page.js";
 import { viewerBrowser } from "./browser.js";
 
-export { parseLogLine } from "./parser.js";
+export { parseLogLine } from "../core/parser.js";
 
 /** Standalone Express router: the host chooses its mount point and authorization. */
 export function createLogViewer(options = {}) {
@@ -53,4 +53,4 @@ function numberQuery(query, key, max = Number.MAX_SAFE_INTEGER) {
   if (!/^\d+$/.test(value) || !Number.isSafeInteger(number) || number < 1 || number > max) throw new LogFileError(`Filtro ${key} no valido`, 400);
   return number;
 }
-export { version } from "../version.js";
+export { version } from "../../version.js";

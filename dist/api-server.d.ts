@@ -47,7 +47,26 @@ export class RouteRegistry { add(route: RouteDefinition): RouteDefinition; all()
 export interface TenantConfig { attribute: string; type?: string; maxLength?: number; }
 export interface UpdateMount { mountPath: string; root: string; index?: boolean; upload?: boolean; auth?: boolean; tokenInQuery?: boolean; android?: { metadata: string; apk: string }; }
 export interface UpdatesOptions { enabled?: boolean; mounts?: UpdateMount[]; }
-export interface CreateApiOptions { updates?: false | UpdatesOptions; tenant?: boolean | TenantConfig; modules?: unknown[]; models?: unknown[]; services?: unknown[]; routes?: RouteDefinition[]; [key: string]: unknown; }
+export type DiagnosticStatus = "healthy" | "degraded" | "unhealthy" | "unknown";
+export interface DiagnosticCheck {
+  description?: string;
+  permission: string;
+  check(context: { userId: string | number; tenantId: string | number | null; signal: AbortSignal }):
+    { status: DiagnosticStatus; code?: string } | Promise<{ status: DiagnosticStatus; code?: string }>;
+}
+export interface DiagnosticsOptions {
+  enabled?: boolean;
+  system?: boolean;
+  session?: boolean;
+  database?: boolean;
+  audit?: boolean;
+  timeoutMs?: number;
+  maxTransactions?: number;
+  storage?: { directory?: string; maxBytes?: number; maxFiles?: number };
+  logs?: false | { directory: string; maxFiles?: number; maxBytes?: number; maxEntries?: number };
+  checks?: Record<string, DiagnosticCheck>;
+}
+export interface CreateApiOptions { diagnostics?: boolean | DiagnosticsOptions; updates?: false | UpdatesOptions; tenant?: boolean | TenantConfig; modules?: unknown[]; models?: unknown[]; services?: unknown[]; routes?: RouteDefinition[]; [key: string]: unknown; }
 export interface ApiInstance { app: unknown; router: unknown; errorHandler: (...args: unknown[]) => unknown; modules: unknown; models: unknown; services: unknown; routes: RouteRegistry; schemas: unknown; events: unknown; audit: { sseClients(): unknown[] }; auth: unknown; close(): Promise<void>; }
 export function createApi(options?: CreateApiOptions): Promise<ApiInstance>;
 export function getContext(): RequestContext | null;

@@ -1,6 +1,6 @@
 {
   "name": "api",
-  "version": "1.7.19",
+  "version": "1.8.0",
   "description": "api rest como middleware",
   "keywords": [
     "api",
@@ -36,9 +36,13 @@
       "types": "./dist/api-cli.d.ts",
       "import": "./dist/api-cli.js"
     },
-    "./log-viewer": {
+    "./log/viewer": {
       "types": "./dist/api-log-viewer.d.ts",
       "import": "./dist/api-log-viewer.js"
+    },
+    "./log-viewer": {
+      "types": "./dist/api-log-viewer-legacy.d.ts",
+      "import": "./dist/api-log-viewer-legacy.js"
     }
   },
   "scripts": {

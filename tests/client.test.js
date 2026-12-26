@@ -4,6 +4,28 @@ import { createApiClient, BaseService, SchemaService, SessionService, version } 
 import { createApiVue } from "../src/vue/index.js";
 
 describe("client public API", () => {
+  it("reports local diagnostics without disclosing session data and preserves error references", async () => {
+    const adapters = adapterRegistry();
+    const txId = "5208b08d-c3db-4325-b54a-38f4fe7e9a61";
+    const client = createApiClient({ url: "http://server/api", adapter: adapters.root,
+      createAdapter: adapters.createAdapter, appName: "pos-app", sse: false, changes: false,
+      fetch: async url => new URL(url).pathname === "/api/ping"
+        ? jsonResponse({ ok: true, data: { pong: true } })
+        : new Response(JSON.stringify({ ok: false, code: "TEST_ERROR" }), {
+          status: 500, headers: { "Content-Type": "application/json", "X-Transaction-Id": txId },
+        }),
+    });
+    try {
+      await client.sessionService().create({ id: "session", token: "private-token", user: { id: "private-user" } });
+      const snapshot = await client.diagnostics();
+      assert.equal(snapshot.application.name, "pos-app");
+      assert.equal(snapshot.session.status, "local");
+      assert.equal(snapshot.sync.pending, 0);
+      assert.doesNotMatch(JSON.stringify(snapshot), /private-token|private-user/);
+      await assert.rejects(client.request("/failure"), { txId, code: "TEST_ERROR" });
+    } finally { client.destroy(); }
+  });
+
   it("restores the server cursor after restart and keeps it on empty or failed changes", async () => {
     const adapters = adapterRegistry();
     await adapters.forService("schema").put("document", schemaDocument());

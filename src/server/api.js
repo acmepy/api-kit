@@ -18,7 +18,8 @@ import { installOpenApiRoute, installPostmanRoute, installSchemaDocumentRoute } 
 import { installStaticFiles } from "./install/static-files.services.js";
 import { installUpdateRoutes, normalizeUpdateMounts } from "./install/updates.services.js";
 import { installPingRoute, installWelcomeRoute } from "./install/welcome.services.js";
-import { expressContextMiddleware } from "./context/express-context.js";
+import { expressContextMiddleware, serverTransactionContextMiddleware } from "./context/express-context.js";
+import { createDiagnostics, normalizeDiagnostics } from "./diagnostics/index.js";
 import { errorHandler } from "./http/error-handler.js";
 import { requestLogger, setLogging } from "./logger/index.js";
 import { normalizeAuthBackendConfig, normalizeGlobalAuth } from "./utils/normalize.js";
@@ -51,6 +52,7 @@ export async function createApi(conf = {}) {
     updates: normalizeUpdateMounts(conf.updates, conf.baseDir || process.cwd()),
     trustProxy: conf.trustProxy ?? false,
     audit: normalizeAuditConfig(conf.audit),
+    diagnostics: normalizeDiagnostics(conf.diagnostics, conf.auth),
     openapi: conf.openapi ?? null,
     // El manifiesto del cliente se configura de forma independiente de OpenAPI.
     schema: normalizeSchemaDocumentConfig(conf.schema),
@@ -84,6 +86,7 @@ export async function createApi(conf = {}) {
   const authBackend = conf.auth ? normalizeAuthBackendConfig(config.auth) : null;
   if (authBackend) authBackend.tenant = Boolean(config.tenant);
   const auditResource = config.audit ? createAuditResource(config.tenant) : null;
+  const diagnostics = createDiagnostics({ config, auditModel: auditResource?.model });
   let authContext = null;
   const authorize = createAuthorizer(() => authContext);
 
@@ -135,13 +138,15 @@ export async function createApi(conf = {}) {
       next();
     });
   }
-  mainRouter.use(expressContextMiddleware);
+  mainRouter.use(diagnostics ? serverTransactionContextMiddleware : expressContextMiddleware);
+  if (diagnostics) mainRouter.use(diagnostics.track);
   mainRouter.use(requestLogger);
   await installHttpMiddleware(mainRouter, config);
 
   installWelcomeRoute({ mainRouter, routeRegistry, config, packageInfo });
   installPingRoute({ mainRouter, routeRegistry, config });
   authContext = installAuthRoutes({ mainRouter, routeRegistry, config, auth: authBackend });
+  diagnostics?.install({ mainRouter, routeRegistry, authorize, authContext, packageInfo });
   for (const mod of modules.values()) mainRouter.use(mod.mount());
   installAuditChangesRoute({ mainRouter, routeRegistry, modules, models, config, authorize, authContext });
   const auditSse = installAuditSseRoute({ mainRouter, routeRegistry, modules, models, config, authorize, authContext });
@@ -156,7 +161,7 @@ export async function createApi(conf = {}) {
   app.use(mainRouter);
   app.use(errorHandler);
 
-  return {app, router: mainRouter, errorHandler, modules, models, services, routes: routeRegistry, schemas, events: auditEvents, audit: auditSse || { sseClients: () => [] }, auth: authContext, close: async () => { auditEvents.removeAllListeners(); },
+  return {app, router: mainRouter, errorHandler, modules, models, services, routes: routeRegistry, schemas, events: auditEvents, audit: auditSse || { sseClients: () => [] }, auth: authContext, close: async () => { await diagnostics?.close(); auditEvents.removeAllListeners(); },
   };
 }
 

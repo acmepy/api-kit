@@ -5,7 +5,7 @@ import { ConfigError } from "../errors/config-error.js";
 import { normalizeMountPath } from "../utils/normalize.js";
 import { uploadUpdate } from "./update-upload.js";
 import { renderUpdateUpload, renderUpdateIndex, uploadScript } from "./update-pages.js";
-import { stylesheet, bootstrapStylesheet } from "../../log-viewer/page.js";
+import { stylesheet, bootstrapStylesheet } from "../../log/viewer/page.js";
 import { log } from "../logger/index.js";
 import { getContext } from "../context/request-context.js";
 import { clientIp, normalizeIp } from "../utils/client-ip.js";

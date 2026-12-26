@@ -36,7 +36,7 @@ export function createLogReader({ directory, parseLine = parseLogLine } = {}) {
     return found.filter(Boolean).sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt) || a.name.localeCompare(b.name));
   }
 
-  async function entries(name, { level = "", source = "", txId = "", text = "", before, limit = 200 } = {}) {
+  async function entries(name, { level = "", source = "", txId = "", text = "", before, limit = 200, maxBytes, includeSummary = true } = {}) {
     const search = text.trim().toLowerCase();
     const { target } = await resolveFile(name);
     const handle = await open(target, "r");
@@ -44,6 +44,7 @@ export function createLogReader({ directory, parseLine = parseLogLine } = {}) {
     try {
       const info = await handle.stat();
       if (!info.isFile()) throw new LogFileError("Archivo de log no valido", 400);
+      const start = maxBytes === undefined ? 0 : Math.max(0, info.size - maxBytes);
       const levels = new Set();
       const sources = new Set();
       const byLevel = {};
@@ -60,23 +61,25 @@ export function createLogReader({ directory, parseLine = parseLogLine } = {}) {
         if (["INFO", "TRACE"].includes(current.level) && [current.source, current.scope].some(value => value?.toUpperCase() === "LOG")) return;
         current.txId ||= extractTxId(current.raw);
         current.durationMs ??= extractDurationMs(current.message, current.scope);
-        total++;
-        levels.add(current.level);
-        sources.add(current.source);
-        byLevel[current.level] = (byLevel[current.level] || 0) + 1;
-        if (current.txId) {
-          const key = current.txId.toLowerCase();
-          let transaction = transactions.get(key);
-          if (!transaction) {
-            transaction = { txId: current.txId, count: 0, errorCount: 0, firstLine: current.line, lastLine: current.line, timestamp: current.timestamp };
-            transactions.set(key, transaction);
+        if (includeSummary) {
+          total++;
+          levels.add(current.level);
+          sources.add(current.source);
+          byLevel[current.level] = (byLevel[current.level] || 0) + 1;
+          if (current.txId) {
+            const key = current.txId.toLowerCase();
+            let transaction = transactions.get(key);
+            if (!transaction) {
+              transaction = { txId: current.txId, count: 0, errorCount: 0, firstLine: current.line, lastLine: current.line, timestamp: current.timestamp };
+              transactions.set(key, transaction);
+            }
+            transaction.count++;
+            if (["ERROR", "FATAL"].includes(current.level)) transaction.errorCount++;
+            transaction.lastLine = current.line;
+            transaction.timestamp = current.timestamp;
+          } else {
+            withoutTxId++;
           }
-          transaction.count++;
-          if (["ERROR", "FATAL"].includes(current.level)) transaction.errorCount++;
-          transaction.lastLine = current.line;
-          transaction.timestamp = current.timestamp;
-        } else {
-          withoutTxId++;
         }
         if (level && current.level !== level.toUpperCase()) return;
         if (source && current.source !== source) return;
@@ -90,11 +93,12 @@ export function createLogReader({ directory, parseLine = parseLogLine } = {}) {
         selected.push(current);
       };
       if (info.size > 0) {
-        const stream = handle.createReadStream({ encoding: "utf8", autoClose: false, start: 0, end: info.size - 1 });
+        const stream = handle.createReadStream({ encoding: "utf8", autoClose: false, start, end: info.size - 1 });
         lines = createInterface({ input: stream, crlfDelay: Infinity });
         try {
           for await (const line of lines) {
             lineNumber++;
+            if (start && lineNumber === 1) continue;
             const parsed = parseLine(line);
             if (parsed) {
               consume();
@@ -113,6 +117,7 @@ export function createLogReader({ directory, parseLine = parseLogLine } = {}) {
       return {
         file: { name, size: info.size, modifiedAt: info.mtime.toISOString() },
         entries: selected.reverse(), total, matched,
+        ...(maxBytes !== undefined && { truncated: start > 0 || eligible > limit }),
         facets: { levels: [...levels].sort(), sources: [...sources].sort() },
         summary: { byLevel, transactions: transactions.size, withoutTxId },
         transactions: [...transactions.values()].sort((a, b) => b.lastLine - a.lastLine),

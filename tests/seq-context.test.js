@@ -1,7 +1,7 @@
 import { it } from "node:test";
 import assert from "node:assert/strict";
 import { createApi, getContext } from "../src/server/index.js";
-import { parseLogLine } from "../src/log-viewer/parser.js";
+import { parseLogLine } from "../src/log/core/parser.js";
 import { createTestSeq } from "./helpers/seq.js";
 
 it("correlates concurrent HTTP requests with SQL, model and log-viewer transaction IDs", async () => {

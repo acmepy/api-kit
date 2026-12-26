@@ -5,8 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import express from "express";
 import helmet from "helmet";
-import { createLogViewer, parseLogLine } from "../src/log-viewer/index.js";
-import { createLogReader } from "../src/log-viewer/reader.js";
+import { createLogViewer, parseLogLine } from "../src/log/viewer/index.js";
+import { createLogReader } from "../src/log/core/reader.js";
 import { requestLogger, setLogging } from "../src/server/logger/index.js";
 
 const TX = "5208b08d-c3db-4325-b54a-38f4fe7e9a61";

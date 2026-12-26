@@ -1,5 +1,8 @@
 import { it } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { createApi, getContext, runWithContext } from "../src/server/index.js";
 import { Op } from "seq";
 import { createTestSeq } from "./helpers/seq.js";
@@ -7,10 +10,10 @@ import { createApiClient } from "../src/client/index.js";
 import { createApiVue, useApiService } from "../src/vue/index.js";
 import { createApp, effectScope, nextTick } from "vue";
 
-async function fixture(t) {
+async function fixture(t, { diagnostics = false } = {}) {
   const seq = createTestSeq({ getContext, logging: false, tenant: { attribute: "codEmpresa" } });
   const api = await createApi({ seq, basePath: "/api", tenant: { attribute: "codEmpresa" },
-    auth: { secret: "tenant-secret" }, audit: { heartbeatTimeout: 20 }, schema: true,
+    auth: { secret: "tenant-secret" }, audit: { heartbeatTimeout: 20 }, schema: true, diagnostics,
     modules: [{ name: "facturas", modelName: "Factura", tableName: "facturas", tenant: true, timestamps: false,
       attributes: { id: { type: "integer", primaryKey: true, autoIncrement: true },
         codEmpresa: { type: "integer", allowNull: false }, nombre: { type: "string", allowNull: false } },
@@ -31,6 +34,7 @@ async function fixture(t) {
     for (const tenantId of id === "one" ? [1, 2] : [2]) await m.usersTenants.create({ userId: id, tenantId });
   }
   const permissions = ["claves.list", "claves.create", "claves.update", "claves.import", "schema.list", "facturas.list", "facturas.export", "facturas.import", "facturas.get", "facturas.create", "facturas.update", "facturas.remove", "facturas.createDetail", "facturas.updateDetail", "facturas.removeDetail", "audit.changes", "audit.sse"];
+  if (diagnostics) permissions.push("diagnostics.summary.read", "diagnostics.transactions.read", "diagnostics.transactions.readAny", "diagnostics.session.read");
   for (const permission of permissions) {
     const p = await m.permissions.create({ permission });
     await m.rolesPermissions.create({ roleId: 1, permissionId: p.get("id") });
@@ -41,7 +45,7 @@ async function fixture(t) {
   const request = async (method, path, body, token) => {
     const res = await fetch(base + path, { method, headers: { "Content-Type": "application/json", "x-tenant-id": "999", ...(token && { Authorization: `Bearer ${token}` }) },
       ...(body !== undefined && { body: JSON.stringify(body) }) });
-    return { status: res.status, ...(await res.json()) };
+    return { status: res.status, ...(await res.json()), ...(diagnostics && { txId: res.headers.get("X-Transaction-Id") }) };
   };
   const login = async user => {
     const res = await request("POST", "/login", { username: user, password: "old", tenantId: 3 });
@@ -49,6 +53,44 @@ async function fixture(t) {
   };
   return { api, seq, base, request, login, models: m };
 }
+
+it("isolates persisted diagnostic snapshots by tenant even with readAny", async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), "api-diagnostic-tenants-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const { api, request, login } = await fixture(t, { diagnostics: { storage: { directory } } });
+  const one = await login("one");
+  const two = await login("two");
+  const created = await request("POST", "/facturas", { nombre: "Uno" }, one.token);
+  assert.equal(created.status, 200, JSON.stringify(created));
+  const { txId } = created;
+  const saved = await request("POST", "/diagnostics/snapshot", { txId, include: ["session", "transaction"] }, one.token);
+  assert.equal(saved.status, 200, JSON.stringify(saved));
+  assert.equal(api.models.has("DiagnosticRequest"), false);
+  assert.equal(saved.data.session.tenantId, 1);
+  assert.equal(saved.data.session.userId, "one");
+  const recovered = await request("GET", `/diagnostics/tx/${txId}/snapshot`, undefined, one.token);
+  assert.equal(recovered.status, 200, JSON.stringify(recovered));
+  assert.deepEqual(recovered.data, saved.data);
+  for (const suffix of ["", "/snapshot"]) {
+    const denied = await request("GET", `/diagnostics/tx/${txId}${suffix}`, undefined, two.token);
+    assert.equal(denied.status, 404, JSON.stringify(denied));
+  }
+});
+
+it("returns the original error and lets support collect a snapshot when the journal cannot write", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "api-diagnostic-unavailable-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const directory = path.join(root, "blocked");
+  await writeFile(directory, "regular file");
+  const { request, login } = await fixture(t, { diagnostics: { storage: { directory } } });
+  const { token } = await login("one");
+  const failure = await request("GET", "/facturas/999999", undefined, token);
+  assert.equal(failure.status, 404, JSON.stringify(failure));
+  const saved = await request("POST", "/diagnostics/snapshot", { txId: failure.txId, include: ["transaction"] }, token);
+  assert.equal(saved.status, 200, JSON.stringify(saved));
+  assert.equal(saved.data.stored, false);
+  assert.equal(saved.data.transaction.request.status, 404);
+});
 
 it("tenant CRUD and nested details isolate data, reject forged tenant fields and preserve validation", async t => {
   const { api, base, request, login } = await fixture(t);

@@ -86,7 +86,23 @@ export class ApiClientError extends Error {
   errors: ValidationErrors | null;
   status?: number;
   response?: ApiResponse;
-  constructor(message: string, options?: { status?: number; response?: ApiResponse; cause?: unknown });
+  code: string | null;
+  txId: string | null;
+  constructor(message: string, options?: { status?: number; response?: ApiResponse; txId?: string | null; cause?: unknown });
+}
+
+export interface ClientDiagnostics {
+  timestamp: string;
+  application: { name: string | null; version: string | null; apiKitVersion: string };
+  connection: { online: boolean; sseConnected: boolean; lastPing: { timestamp: string; latencyMs: number } | null };
+  session: { status: "local" | "expired" | "missing" | "unknown"; tenantConflict: boolean };
+  storage: { available: boolean };
+  sync: {
+    lastReceivedAt: string | null;
+    pending: number | null;
+    failed: number | null;
+    services: Array<{ service: string; pending: number | null; failed: number | null }>;
+  };
 }
 
 export interface ApiClientOptions {
@@ -153,6 +169,7 @@ export interface AndroidDownloadOptions {
   downloadOptions?: Record<string, unknown>;
 }
 export class ApiClient {
+  diagnostics(): Promise<ClientDiagnostics>;
   constructor(options?: ApiClientOptions);
   readonly baseUrl: string;
   readonly adapter: StorageAdapter;

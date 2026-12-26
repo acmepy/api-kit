@@ -302,13 +302,14 @@ function defaultAdapter(options = {}) {
 }
 
 class ApiClientError extends Error {
-  constructor(message, { status = 0, response = null } = {}) {
+  constructor(message, { status = 0, response = null, txId = null } = {}) {
     super(message);
     this.name = "ApiClientError";
     this.status = status;
     this.response = response;
     this.errors = response?.errors || null;
     this.code = response?.code || null;
+    this.txId = response?.txId || txId;
   }
 }
 
@@ -1095,7 +1096,7 @@ class SessionService extends BaseService {
   }
 }
 
-const version = "1.7.19";
+const version = "1.8.0";
 
 const DEFAULT_PREFIX = "api";
 const DEFAULT_SESSION_KEY = `${DEFAULT_PREFIX}:session`;
@@ -1140,6 +1141,7 @@ class ApiClient {
   #listeners = new Set();
   #online = false;
   #lastReceivedAt = null;
+  #lastPing = null;
   #receivedAtWrite = Promise.resolve();
   #syncServicesPromise = null;
   #backgroundSyncPromise = null;
@@ -1830,6 +1832,44 @@ class ApiClient {
     return this.#online;
   }
 
+  async diagnostics() {
+    const sessionVersion = this.#sessionVersion;
+    const services = [...this.#services.values()].filter(service => service.cache && !["schema", "session", "pending"].includes(service.name));
+    let session;
+    try {
+      const records = await this.sessionService().adapter.getAll();
+      session = records.find(record => record && (Object.hasOwn(record, "token") || record.authExpired)) || null;
+    } catch {
+      session = undefined;
+    }
+    const pending = await Promise.all(services.map(async service => {
+      try {
+        const { data } = await service.pending();
+        return { service: service.name, pending: data.length, failed: data.filter(record => record.status === "error").length };
+      } catch {
+        return { service: service.name, pending: null, failed: null };
+      }
+    }));
+    if (sessionVersion !== this.#sessionVersion || this.#tenantChanging || this.#tenantReloading) {
+      throw new ApiClientError("La sesión cambió durante el diagnóstico", { status: 409, response: { code: "SESSION_CHANGED" } });
+    }
+    const complete = session !== undefined && pending.every(item => item.pending !== null);
+    const expired = this.#authExpired || Boolean(session?.authExpired);
+    return {
+      timestamp: new Date().toISOString(),
+      application: { name: this.#clientHeaders["X-App-Name"] ?? null, version: this.#clientHeaders["X-App-Version"] ?? null, apiKitVersion: version },
+      connection: { online: this.#online, sseConnected: Boolean(this.#sseReader), lastPing: this.#lastPing && { ...this.#lastPing } },
+      session: { status: expired ? "expired" : session === undefined ? "unknown" : session?.token ? "local" : "missing", tenantConflict: this.#tenantConflict },
+      storage: { available: complete },
+      sync: {
+        lastReceivedAt: this.#lastReceivedAt,
+        pending: complete ? pending.reduce((total, item) => total + item.pending, 0) : null,
+        failed: complete ? pending.reduce((total, item) => total + item.failed, 0) : null,
+        services: pending,
+      },
+    };
+  }
+
   lastReceivedAt() {
     return this.#lastReceivedAt;
   }
@@ -1976,7 +2016,9 @@ class ApiClient {
       ? { blob: await response.blob(), filename: downloadFilename(response.headers.get("content-disposition") || ""), contentType }
       : contentType.includes("application/json") ? await response.json() : await response.text();
     if (!response.ok || payload?.ok === false){
-      const error = new ApiClientError(payload?.message || response.statusText, { status: response.status, response: payload });
+      const error = new ApiClientError(payload?.message || response.statusText, {
+        status: response.status, response: payload, txId: response.headers?.get?.("x-transaction-id") || null,
+      });
       if (error.status === 401 && options.auth !== false) await this.#expireSession(error, sessionVersion);
       if (error.code === "TENANT_MISMATCH" && !options.tenantChange && !this.#tenantChanging) {
         this.#tenantVerified = false;
@@ -2043,7 +2085,9 @@ class ApiClient {
   }
 
   async #pingRequest(signal) {
+    const started = performance.now();
     const response = await this.request(this.#paths.ping, { method: "GET", auth: false, signal });
+    this.#lastPing = { timestamp: new Date().toISOString(), latencyMs: Math.round(performance.now() - started) };
     const localSession = (await this.sessionService().adapter.getAll())[0];
     signal.throwIfAborted();
     if (localSession?.authExpired) {

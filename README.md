@@ -4,7 +4,7 @@
 
 ## Instalacion
 
-Todas las entradas publicas (`api/client`, `api/server`, `api/vue`, `api/cli` y `api/log-viewer`) exportan `version`, tomada del `package.json` de api durante el build de Rollup:
+Todas las entradas publicas (`api/client`, `api/server`, `api/vue`, `api/cli` y `api/log/viewer`) exportan `version`, tomada del `package.json` de api durante el build de Rollup:
 
 ```js
 import { version } from "api/client";
@@ -72,7 +72,7 @@ El paquete se importa por subpath explicito:
 import { createApi } from "api/server";
 import { createApiClient } from "api/client";
 import { createApiVue } from "api/vue";
-import { createLogViewer } from "api/log-viewer";
+import { createLogViewer } from "api/log/viewer";
 ```
 
 Usa un subpath explícito para importar el paquete. El subpath `api/cli` exporta `version`; su función `runApiKitCli()` lanza un error de operación sin implementar.
@@ -87,7 +87,7 @@ Usa un subpath explícito para importar el paquete. El subpath `api/cli` exporta
 | Integraciones del servidor | [`src/server/install`](src/server/install), [`schema`](src/server/schema) | IAM, auditoría y SSE, middleware HTTP, archivos estáticos, distribuciones de apps y documentos generados desde el registro de rutas. |
 | Cliente | [`src/client`](src/client), [`services`](src/client/services), [`adapters`](src/client/adapters) | Peticiones HTTP, descubrimiento por schema, sesión, caché y cola de pendientes. |
 | Vue | [`src/vue`](src/vue) | Plugin y composables para conectar el cliente, sus servicios y los formularios. |
-| Visor de logs | [`src/log-viewer`](src/log-viewer) | Router Express, lectura de archivos, parseo de líneas e interfaz web. |
+| Logs | [`src/log/core`](src/log/core), [`src/log/viewer`](src/log/viewer) | Lectura y parseo compartidos. Router Express e interfaz web del visor. |
 | CLI | [`src/cli`](src/cli) | Entrypoint reservado, con exportación de versión. |
 | Distribución | [`package.json`](package.json), [`rollup.config.js`](rollup.config.js), [`types`](types), [`dist`](dist) | Entradas públicas, configuración de build, declaraciones TypeScript y bundles publicados. |
 | Ejemplos y pruebas | [`example`](example), [`tests`](tests), [`docs`](docs) | Aplicaciones de ejemplo, suite automatizada y documentación técnica del repositorio. |
@@ -195,11 +195,13 @@ En los logs de descarga, `remoteAddress` muestra la IP de la conexion y `forward
 
 ## Visor de logs
 
-El visor es un middleware independiente de IAM, seq y de la configuracion de `createApi`. La interfaz utiliza Bootstrap 5.3.8 servido localmente y conserva la paleta oscura del visor. Las paginas estan en `src/log-viewer/assets/log-index.html` y `log-view.html`, con estilos propios en `viewer.css`. El build copia estos archivos y el CSS y la licencia de Bootstrap a `dist/assets`; el visor no necesita un CDN ni instalar Bootstrap en produccion. Se puede importar desde `api/log-viewer` o `api/server`:
+El import `api/log-viewer` está obsoleto y emite una advertencia de Node.js. Migra a `api/log/viewer`.
+
+El visor es un middleware independiente de IAM, seq y de la configuracion de `createApi`. La interfaz utiliza Bootstrap 5.3.8 servido localmente y conserva la paleta oscura del visor. Las paginas estan en `src/log/viewer/assets/log-index.html` y `log-view.html`, con estilos propios en `viewer.css`. El build copia estos archivos y el CSS y la licencia de Bootstrap a `dist/assets`; el visor no necesita un CDN ni instalar Bootstrap en produccion. Se puede importar desde `api/log/viewer` o `api/server`:
 
 ```js
 import express from "express";
-import { createLogViewer } from "api/log-viewer";
+import { createLogViewer } from "api/log/viewer";
 
 const app = express();
 app.use("/logs", createLogViewer({
@@ -225,6 +227,68 @@ npm run dev:logs
 ```
 
 Abre `http://127.0.0.1:3001/logs/`. El ejemplo escucha solo en localhost; el puerto se puede elegir con `LOG_VIEWER_PORT`.
+
+## Diagnósticos
+
+Activa `diagnostics` en `createApi` con autenticación IAM. Todos los endpoints usan el `basePath` de la API.
+
+```js
+const api = await createApi({
+  seq,
+  auth,
+  basePath: "/api",
+  audit: true,
+  diagnostics: {
+    audit: true,
+    logs: { directory: "./log", maxFiles: 8, maxEntries: 100 },
+    storage: { directory: "./log/diagnostics", maxFiles: 8, maxBytes: 4 * 1024 * 1024 },
+    checks: {
+      printer: {
+        description: "Estado de la impresora",
+        permission: "pos.printer.read",
+        check: async ({ userId, tenantId, signal }) => {
+          const ready = await printerIsReady({ userId, tenantId, signal });
+          return { status: ready ? "healthy" : "unhealthy" };
+        },
+      },
+    },
+  },
+});
+```
+
+`printerIsReady` la implementa la aplicación. Cada comprobación devuelve un estado y, opcionalmente, un código. Los estados admitidos son `healthy`, `degraded`, `unhealthy` y `unknown`. El tiempo de espera predeterminado es de 1500 ms. Los diagnósticos de sistema, base de datos y sesión se pueden desactivar individualmente.
+
+| Operación | Permiso IAM |
+| --- | --- |
+| `GET /diagnostics` y `POST /diagnostics/snapshot` | `diagnostics.summary.read` |
+| `GET /diagnostics/system` y `GET /diagnostics/version` | `diagnostics.system.read` |
+| `GET /diagnostics/database` | `diagnostics.database.read` |
+| `GET /diagnostics/session` | `diagnostics.session.read` |
+| `GET /diagnostics/permissions?permission=ventas.create` | `diagnostics.permissions.read` |
+| `GET /diagnostics/tx/:txId` y `GET /diagnostics/errors` | `diagnostics.transactions.read` |
+| `GET /diagnostics/tx/:txId/snapshot` | `diagnostics.summary.read` y `diagnostics.transactions.read`. Cada sección se filtra por los permisos vigentes. |
+| `GET /diagnostics/tx/:txId/logs` | `diagnostics.logs.read` y `diagnostics.transactions.read` |
+| `GET /diagnostics/tx/:txId/audit` | `diagnostics.audit.read` y `diagnostics.transactions.read` |
+| `GET /diagnostics/checks` y `GET /diagnostics/services` | `diagnostics.checks.read`. El listado se filtra por los permisos de cada comprobación. |
+| `GET /diagnostics/checks/:name` | `diagnostics.checks.read` y el permiso de la comprobación. |
+
+Con diagnósticos activos, API Kit genera el `txId` en el servidor y lo envía en `X-Transaction-Id`. El cliente lo expone en `ApiClientError.txId` cuando lo recibe en el error o en el encabezado. Para leer el encabezado desde otro origen en un navegador, inclúyelo en `cors.exposedHeaders`.
+
+Los errores HTTP de peticiones autenticadas se escriben en archivos de texto JSONL al finalizar la respuesta. Por defecto, API Kit crea `./log/diagnostics` bajo `baseDir` y rota hasta ocho archivos de 4 MiB cada uno. Usa un directorio de escritura por instancia y monta almacenamiento persistente si necesitas conservar el diagnóstico tras reemplazar el contenedor. Mantén ese directorio fuera de las rutas estáticas y limita el acceso directo a sus archivos.
+
+Los archivos conservan las referencias después de reiniciar, hasta que se recicla el segmento que las contiene. Las peticiones recientes también están en una caché local de hasta 24 horas y `maxTransactions` entradas (2000 de forma predeterminada). Una petición exitosa se escribe en el archivo al tomar un snapshot con su referencia.
+
+La escritura del error ocurre en segundo plano. Si falla, la respuesta y su `txId` ya se han enviado y el resumen sigue disponible en la caché de esa instancia mientras dure su retención. La persistencia de diagnósticos usa el sistema de archivos. IAM y las consultas de auditoría conservan sus dependencias de base de datos. Las instalaciones con la tabla `diagnostic_requests` de la implementación anterior conservan esos datos en la tabla existente.
+
+Un usuario puede consultar sus propias peticiones. El permiso adicional `diagnostics.transactions.readAny` permite consultar peticiones de otros usuarios de su misma empresa cuando hay separación por tenant.
+
+La consulta de logs recorre archivos `.log` rotados dentro de los límites configurados. Devuelve fecha, nivel, origen, evento y duración cuando están disponibles. Los mensajes originales y las trazas de pila quedan en el visor de logs. La auditoría requiere habilitar `audit` también en la API y devuelve metadatos de los cambios.
+
+Al crear el ticket, llama a `POST /diagnostics/snapshot` con `{ "txId": "...", "include": ["session", "transaction", "logs"] }`. Cada sección requiere su permiso. Con `txId` se requiere también el permiso de transacciones y API Kit intenta guardar el snapshot en el archivo. El campo `stored` indica si pudo hacerlo. El contenido de la respuesta queda disponible para el ticket incluso cuando `stored` es `false`. La sesión capturada corresponde a la petición original. Sin `txId`, el informe se devuelve en la respuesta.
+
+El servicio de soporte guarda el identificador de la instalación, el `txId` y una copia del snapshot en la misma transacción que crea el ticket. `GET /diagnostics/tx/:txId/snapshot` recupera el último snapshot local mientras su segmento siga disponible, incluso si los logs de la aplicación ya rotaron. La consulta de sistema incluye el estado de la base de datos cuando el usuario tiene permiso para consultarla.
+
+`await client.diagnostics()` genera un informe local que funciona sin conexión. Incluye información de la aplicación, estado de la conexión y de la sesión, y conteos de sincronización por servicio. Excluye el token y el contenido de los registros pendientes.
 
 ## Server Basico
 

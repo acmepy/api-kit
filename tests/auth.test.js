@@ -1,6 +1,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import express from "express";
 import { createIamAdapter, createTestSeq } from "./helpers/seq.js";
 import { createApi } from "../src/server/index.js";
@@ -20,6 +23,90 @@ const modules = [
 ];
 
 describe("auth", () => {
+  it("limits diagnostics to authorized transactions and returns only log metadata", async t => {
+    const directory = await mkdtemp(path.join(tmpdir(), "api-diagnostics-"));
+    const storage = { directory: path.join(directory, "journal") };
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const seq = createTestSeq({ logging: false });
+    const api = await createApi({ seq, basePath: "/api", modules, audit: true,
+      auth: { secret: "test-secret" },
+      diagnostics: { audit: true, storage, logs: { directory }, checks: {
+        printer: { permission: "pos.printer", check: async () => ({ status: "healthy" }) },
+        cash: { permission: "pos.cash", check: async () => ({ status: "healthy" }) },
+      } },
+    });
+    await seq.authenticate();
+    await seq.init();
+    await seq.sync({ force: true });
+    await seedIam(api.auth.models, [
+      "clientes.list", "clientes.create", "clientes.get", "diagnostics.summary.read", "diagnostics.system.read",
+      "diagnostics.database.read", "diagnostics.session.read", "diagnostics.transactions.read",
+      "diagnostics.logs.read", "diagnostics.audit.read", "diagnostics.checks.read", "pos.printer",
+    ]);
+    const models = api.auth.models;
+    const role = await models.roles.findOne({ where: { role: "admin" } });
+    await models.users.create({ id: "other", password: "1234", name: "Other", email: "other@example.com", active: true });
+    await models.usersRoles.create({ userId: "other", roleId: role.get("id"), active: true });
+    const server = await listen(api.app);
+    t.after(async () => { await api.close(); await close(server); });
+    const login = async username => (await request(server, "POST", "/api/login", { body: { username, password: "1234" } })).body.data.token;
+    const token = await login("admin");
+    const otherToken = await login("other");
+    const originalId = "5208b08d-c3db-4325-b54a-38f4fe7e9a61";
+    const created = await request(server, "POST", "/api/clientes", {
+      token, body: { nombre: "Cliente privado" }, headers: { "X-Transaction-Id": originalId },
+    });
+    assert.ok(created.status < 300, created.raw);
+    const txId = created.headers["x-transaction-id"];
+    assert.match(txId, /^[0-9a-f-]{36}$/);
+    assert.notEqual(txId, originalId);
+    for (const name of ["current.log", "previous.log"]) {
+      await writeFile(path.join(directory, name), `[2026-10-20 11:38:52] [INFO] [API] [request] ${txId} text with secrets\n`);
+    }
+    const base = `/api/diagnostics/tx/${txId}`;
+    assert.equal((await request(server, "GET", base)).status, 401);
+    assert.equal((await request(server, "GET", base, { token: otherToken })).status, 404);
+    const logs = await request(server, "GET", `${base}/logs`, { token });
+    assert.equal(logs.status, 200, logs.raw);
+    assert.equal(logs.body.data.entries.length, 2);
+    assert.doesNotMatch(logs.raw, /secrets/);
+    const snapshot = await request(server, "POST", "/api/diagnostics/snapshot", {
+      token, body: { txId, include: ["transaction", "session", "audit", "system", "logs"] },
+    });
+    assert.equal(snapshot.status, 200, snapshot.raw);
+    assert.equal(snapshot.body.data.stored, true);
+    assert.equal(api.models.has("DiagnosticRequest"), false);
+    assert.equal(snapshot.body.data.transaction.txId, txId);
+    assert.equal(snapshot.body.data.session.userId, "admin");
+    assert.equal(snapshot.body.data.system.database.status, "healthy");
+    assert.equal(snapshot.body.data.audit.entries[0].action, "create");
+    assert.doesNotMatch(snapshot.raw, /Cliente privado|"token"/);
+    const checks = await request(server, "GET", "/api/diagnostics/checks", { token });
+    assert.deepEqual(checks.body.data.map(check => check.name), ["printer"]);
+    assert.equal((await request(server, "GET", "/api/diagnostics/checks/printer", { token })).body.data.status, "healthy");
+    assert.equal((await request(server, "GET", "/api/diagnostics/checks/cash", { token })).status, 404);
+
+    const failure = await request(server, "GET", "/api/clientes/9999", { token });
+    assert.equal(failure.status, 404);
+    const failedId = failure.headers["x-transaction-id"];
+    await api.close();
+    await Promise.all(["current.log", "previous.log"].map(name => rm(path.join(directory, name))));
+
+    const restarted = await createApi({
+      seq, basePath: "/api", auth: { secret: "test-secret", adapter: api.auth.adapter }, diagnostics: { storage },
+    });
+    const freshServer = await listen(restarted.app);
+    t.after(async () => { await restarted.close(); await close(freshServer); });
+    const recovered = await request(freshServer, "GET", `${base}/snapshot`, { token });
+    assert.equal(recovered.status, 200, recovered.raw);
+    assert.deepEqual(recovered.body.data, snapshot.body.data);
+    assert.equal((await request(freshServer, "GET", `${base}/snapshot`, { token: otherToken })).status, 404);
+    const storedError = await request(freshServer, "GET", `/api/diagnostics/tx/${failedId}`, { token });
+    assert.equal(storedError.body.data.request.status, 404);
+    const errors = await request(freshServer, "GET", "/api/diagnostics/errors", { token });
+    assert.deepEqual(errors.body.data.map(error => error.txId), [failedId]);
+  });
+
   it("persists consumer metadata at login and refreshes it on authenticated requests", async () => {
     const seq = createTestSeq({ logging: false });
     const api = await createApi({ seq, basePath: "/api", modules,

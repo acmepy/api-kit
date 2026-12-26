@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createLogger, logger, LEVELS } from "logger";
 import { log, setLogging } from "../src/server/logger/index.js";
 import { createRequestContext, runWithContext } from "../src/server/context/request-context.js";
-import { parseLogLine } from "../src/log-viewer/parser.js";
+import { parseLogLine } from "../src/log/core/parser.js";
 
 test("log viewer reads SQL duration from actual logger-js output with quoted identifiers", t => {
   const output = [];

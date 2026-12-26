@@ -20,4 +20,15 @@ describe("package exports", () => {
       /ERR_PACKAGE_PATH_NOT_EXPORTED|No "exports" main defined|Package subpath '\.' is not defined/
     );
   });
+
+  it("exposes the log viewer and preserves the legacy entry point", async () => {
+    const viewer = await import("api/log/viewer");
+    const legacy = await import("api/log-viewer");
+    assert.equal(typeof viewer.createLogViewer, "function");
+    assert.equal(typeof viewer.parseLogLine, "function");
+    assert.equal(typeof viewer.version, "string");
+    assert.equal(legacy.createLogViewer, viewer.createLogViewer);
+    assert.equal(legacy.parseLogLine, viewer.parseLogLine);
+    assert.equal(legacy.version, viewer.version);
+  });
 });
